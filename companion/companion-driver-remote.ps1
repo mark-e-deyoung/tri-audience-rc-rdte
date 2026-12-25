@@ -36,7 +36,7 @@ function Send-Companion($obj) {
 }
 function Flatten($node, [int]$depth) {
     if ($null -eq $node) { return @() }
-    $out = @([ordered]@{ ref=$node.ref; name=$node.name; controlType=$node.controlType; automationId=$node.automationId; depth=$depth; patterns=@($node.patterns) })
+    $out = @([ordered]@{ ref=$node.ref; name=$node.name; controlType=$node.controlType; automationId=$node.automationId; depth=$depth; patterns=@($node.patterns); childCount=@($node.children).Count; nativeWindowHandle=$node.nativeWindowHandle })
     foreach ($ch in @($node.children)) { if ($null -ne $ch) { $out += Flatten $ch ($depth+1) } }
     return $out
 }
@@ -50,15 +50,18 @@ try {
     foreach ($w in @($snap1.windows)) { $flat += Flatten $w.tree 0 }
     ($flat | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $ResultsDir 'companion-census-simulated-desktop-guest.json') -Encoding UTF8
 
-    $input = $flat | Where-Object { @($_.patterns) -contains 'Value' -and ($null -eq $_.name -or $_.name -eq '') } | Select-Object -First 1
-    if ($null -eq $input) { $input = $flat | Where-Object { @($_.patterns) -contains 'Value' } | Select-Object -First 1 }
-    if ($null -eq $input) { $input = $flat | Where-Object { @($_.patterns) -contains 'LegacyIAccessible' -and ($null -eq $_.name -or $_.name -eq '') } | Select-Object -First 1 }
-    if ($null -eq $input) { $input = $flat | Where-Object { @($_.patterns) -contains 'LegacyIAccessible' } | Select-Object -First 1 }
-    Add-Action 'locate-input' ($null -ne $input) ("ref={0} controlType={1} patterns={2}" -f $input.ref, $input.controlType, (@($input.patterns) -join ',')) 0
+    $candidates = @()
+    $candidates += @($flat | Where-Object { @($_.patterns) -contains 'Value' })
+    $candidates += @($flat | Where-Object { @($_.patterns) -contains 'LegacyIAccessible' -and $_.ref -notin $candidates.ref })
+    $candidates += @($flat | Where-Object { @($_.patterns) -contains 'MSAA' -and ($null -eq $_.name -or $_.name -eq '') -and $_.childCount -eq 0 -and $_.ref -notin $candidates.ref })
+    $input = $candidates | Select-Object -First 1
+    Add-Action 'locate-input' ($null -ne $input) ("candidates={0}; first ref={1} controlType={2} patterns={3}" -f $candidates.Count, $input.ref, $input.controlType, (@($input.patterns) -join ',')) 0
 
-    if ($input) {
-        $sv = Send-Companion @{ op='set-value'; ref=$input.ref; value=$marker }
-        Add-Action 'set-value' ($null -ne $sv -and [bool]$sv.ok) ("readback='{0}' via={1} error={2}" -f $sv.value, $sv.via, $sv.error) ([int]$sv.latencyMs)
+    foreach ($cand in $candidates) {
+        $sv = Send-Companion @{ op='set-value'; ref=$cand.ref; value=$marker }
+        $okSv = ($null -ne $sv -and [bool]$sv.ok)
+        Add-Action 'set-value' $okSv ("ref={0} readback='{1}' via={2} error={3}" -f $cand.ref, $sv.value, $sv.via, $sv.error) ([int]$sv.latencyMs)
+        if ($okSv) { break }
     }
     $open = $flat | Where-Object { $_.name -eq 'Open' } | Select-Object -First 1
     Add-Action 'locate-open' ($null -ne $open) ("ref={0} controlType={1} patterns={2}" -f $open.ref, $open.controlType, (@($open.patterns) -join ',')) 0
