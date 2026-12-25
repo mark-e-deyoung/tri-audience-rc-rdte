@@ -42,3 +42,5 @@ if ($env:GITHUB_STEP_SUMMARY) { $md | Add-Content -Path $env:GITHUB_STEP_SUMMARY
 $summary = [ordered]@{ scope = $Scope; steps = $rows; generatedAt = (Get-Date).ToString('o') }
 ($summary | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $ResultsDir 'summary.json') -Encoding UTF8
 Write-Host $md
+
+exit 0
