@@ -1,0 +1,95 @@
+name: Tri-audience RC RDTE (first slice)
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  host-channels:
+    name: Host channels (SSH, RustDesk, Horizon Client, UIA census, keyboard)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare results directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force results | Out-Null
+      - name: SSH loopback, key-only (E1)
+        shell: pwsh
+        run: ./host/ssh-loopback.ps1 -ResultsDir "$PWD/results"
+      - name: RustDesk client install + launch
+        shell: pwsh
+        run: ./host/install-rustdesk.ps1 -ResultsDir "$PWD/results"
+      - name: Omnissa Horizon Client install + launch
+        shell: pwsh
+        run: ./host/install-horizon.ps1 -ResultsDir "$PWD/results"
+      - name: UIA census + keyboard-only pass
+        shell: pwsh
+        run: ./host/run-census.ps1 -ResultsDir "$PWD/results"
+      - name: Summarize host results
+        if: always()
+        shell: pwsh
+        run: ./scripts/summarize.ps1 -ResultsDir "$PWD/results" -Scope host-channels
+      - name: Upload host results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-results
+          path: results
+          retention-days: 7
+
+  nested-vm:
+    name: Nested Windows desktop (Hyper-V guest, in-guest harness)
+    runs-on: windows-2025
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare results directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force vm-results | Out-Null
+      - name: Build guest, run in-guest harness, collect results
+        shell: pwsh
+        run: ./guest/guest-vm.ps1 -ResultsDir "$PWD/vm-results"
+      - name: Summarize VM results
+        if: always()
+        shell: pwsh
+        run: ./scripts/summarize.ps1 -ResultsDir "$PWD/vm-results" -Scope nested-vm
+      - name: Upload VM results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-results
+          path: vm-results
+          retention-days: 7
+
+  report:
+    name: Combined report
+    needs: [host-channels, nested-vm]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download all results
+        uses: actions/download-artifact@v4
+        with:
+          path: all-results
+          merge-multiple: false
+      - name: Combined summary
+        run: |
+          {
+            echo "# Tri-audience RC RDTE - combined results"
+            for d in all-results/*/; do
+              if [ -f "$d/summary.md" ]; then cat "$d/summary.md"; echo; fi
+            done
+            echo "## Result files"
+            find all-results -type f | sort | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload combined results
+        uses: actions/upload-artifact@v4
+        with:
+          name: combined-results
+          path: all-results
+          retention-days: 7
