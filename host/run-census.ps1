@@ -76,3 +76,5 @@ if (Test-Path $mockExe) {
 
 if ($np) { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
 if ($mockProc) { Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue }
+
+exit 0
