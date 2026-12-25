@@ -32,6 +32,9 @@ try {
     Set-Content -Path (Join-Path $sshDir 'authorized_keys') -Value $pub.Trim() -Encoding ASCII
     icacls $sshDir /inheritance:r /grant "${user}:F" 'SYSTEM:F' | Out-Null
     icacls (Join-Path $sshDir 'authorized_keys') /inheritance:r /grant "${user}:F" 'SYSTEM:F' | Out-Null
+    # Windows OpenSSH refuses key files whose owner is not the logging-in
+    # user (or SYSTEM): hand ownership of .ssh and its contents to the user.
+    icacls $sshDir /setowner $user /T | Out-Null
 
     $cfgPath = 'C:\ProgramData\ssh\sshd_config'
     $cfg = ''
@@ -41,7 +44,12 @@ try {
 
     Set-Service -Name sshd -StartupType Automatic
     Restart-Service -Name sshd -Force
-    Start-Sleep -Seconds 3
+    $listening = $false
+    for ($i = 0; $i -lt 15; $i++) {
+        Start-Sleep -Seconds 2
+        $conn = Get-NetTCPConnection -LocalPort 22 -State Listen -ErrorAction SilentlyContinue
+        if ($conn) { $listening = $true; break }
+    }
 
     $inner = @'
 $r = [ordered]@{ whoami = (whoami); computer = $env:COMPUTERNAME; probe = 'rdte-ssh-ok' }
@@ -73,8 +81,11 @@ $r | ConvertTo-Json -Compress
         -Data @{ whoami = if ($parsed) { $parsed.whoami } else { $null }
                  remoteComputer = if ($parsed) { $parsed.computer } else { $null }
                  passwordAuthRefused = $pwRefused
+                 sshdListening = $listening
+                 sshOutputTail = (($out | Out-String).Trim() -split "`n" | Select-Object -Last 3) -join ' | '
                  session = Get-SessionFacts }
 } catch {
     Write-StepResult -Path $stepFile -Step 'ssh loopback (E1)' -Status 'FAIL' `
         -Evidence ("exception: {0}" -f $_.Exception.Message) -Data @{ session = Get-SessionFacts }
 }
+exit 0
