@@ -1,0 +1,141 @@
+# Keyboard-only pass (synthetic tier): drive the simulated desktop app and
+# Notepad by keyboard alone. Every step is verified by structured readback
+# (UIA focus/value/name, file contents) - never by pixels. Per-step results
+# are written as JSON. Windows PowerShell 5.1 compatible.
+param(
+    [Parameter(Mandatory=$true)][string]$MockExe,
+    [Parameter(Mandatory=$true)][string]$WorkDir,
+    [Parameter(Mandatory=$true)][string]$ResultsDir,
+    [string]$Prefix = 'host'
+)
+$ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'lib.ps1')
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+
+$AE = [System.Windows.Automation.AutomationElement]
+$steps = @()
+function Add-Step {
+    param([string]$Name, [string]$Action, [bool]$Pass, [string]$Observed)
+    $script:steps += [ordered]@{ step = $Name; action = $Action; pass = $Pass; observed = $Observed }
+    Write-Host ("keyboard step {0}: pass={1} observed={2}" -f $Name, $Pass, $Observed)
+}
+function Get-Focused {
+    try {
+        $f = $AE::FocusedElement
+        if ($null -eq $f) { return @{ name = ''; automationId = ''; controlType = '' } }
+        return @{ name = $f.Current.Name; automationId = $f.Current.AutomationId; controlType = ($f.Current.ControlType.ProgrammaticName -replace '^ControlType\.','') }
+    } catch { return @{ name = ''; automationId = ''; controlType = '' } }
+}
+function Find-ByAutomationId {
+    param($Root, [string]$Id)
+    $cond = New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $Id)
+    return $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+}
+function Wait-WindowForProcess {
+    param([int]$ProcessId, [int]$TimeoutSec = 30)
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $win = $walker.GetFirstChild($AE::RootElement)
+        while ($null -ne $win) {
+            try { if ($win.Current.ProcessId -eq $ProcessId) { return $win } } catch {}
+            $win = $walker.GetNextSibling($win)
+        }
+        Start-Sleep -Seconds 2
+    }
+    return $null
+}
+$shell = New-Object -ComObject WScript.Shell
+
+# ---------- Simulated desktop app ----------
+$marker = 'rdte-marker-42'
+$mock = $null
+try {
+    $mock = Start-Process -FilePath $MockExe -PassThru
+    $win = Wait-WindowForProcess -ProcessId $mock.Id -TimeoutSec 30
+    Add-Step 'mock-launch' 'start simulated desktop app' ($null -ne $win) ("window found: {0}" -f ($null -ne $win))
+    if ($null -ne $win) {
+        $null = $shell.AppActivate($mock.Id)
+        Start-Sleep -Seconds 1
+        $win.SetFocus()
+        Start-Sleep -Milliseconds 500
+        # Tab until the input field has focus (tab order is fixed by the app).
+        $reached = $false; $trail = @()
+        for ($i = 0; $i -lt 8; $i++) {
+            [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+            Start-Sleep -Milliseconds 400
+            $f = Get-Focused
+            $trail += ("{0}/{1}" -f $f.automationId, $f.name)
+            if ($f.automationId -eq 'SimInput') { $reached = $true; break }
+        }
+        Add-Step 'mock-tab-to-input' 'TAB navigation to the input field' $reached ("focus trail: {0}" -f ($trail -join ' -> '))
+        if ($reached) {
+            [System.Windows.Forms.SendKeys]::SendWait($marker)
+            Start-Sleep -Milliseconds 400
+            $inputEl = Find-ByAutomationId -Root $win -Id 'SimInput'
+            $val = ''
+            try { $val = $inputEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch {}
+            Add-Step 'mock-type-marker' 'type marker text by keyboard' ($val -eq $marker) ("input value readback: '{0}'" -f $val)
+            [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+            Start-Sleep -Milliseconds 400
+            $f2 = Get-Focused
+            Add-Step 'mock-tab-to-open' 'TAB to the Open button' ($f2.automationId -eq 'LaunchButton') ("focused: {0}/{1}" -f $f2.automationId, $f2.name)
+            [System.Windows.Forms.SendKeys]::SendWait(' ')
+            Start-Sleep -Milliseconds 600
+            $statusEl = Find-ByAutomationId -Root $win -Id 'StatusLabel'
+            $statusText = ''
+            if ($null -ne $statusEl) { $statusText = $statusEl.Current.Name }
+            Add-Step 'mock-activate-open' 'SPACE activates Open; status readback' ($statusText -eq ("Opened: " + $marker)) ("status: '{0}'" -f $statusText)
+        }
+    }
+} catch {
+    Add-Step 'mock-sequence' 'simulated app keyboard sequence' $false ("exception: {0}" -f $_.Exception.Message)
+} finally {
+    if ($null -ne $mock) { Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue }
+}
+
+# ---------- Notepad ----------
+$noteFile = Join-Path $WorkDir 'kb-notepad.txt'
+if (Test-Path $noteFile) { Remove-Item $noteFile -Force }
+$np = $null
+try {
+    $np = Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $noteFile) -PassThru
+    Start-Sleep -Seconds 5
+    $null = $shell.AppActivate($np.Id)
+    Start-Sleep -Milliseconds 500
+    [System.Windows.Forms.SendKeys]::SendWait($marker)
+    Start-Sleep -Milliseconds 400
+    [System.Windows.Forms.SendKeys]::SendWait('^s')
+    Start-Sleep -Seconds 3
+    if (-not (Test-Path $noteFile)) {
+        # A save dialog may be open: type the target path and confirm.
+        [System.Windows.Forms.SendKeys]::SendWait($noteFile)
+        Start-Sleep -Milliseconds 300
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        Start-Sleep -Seconds 3
+    }
+    $content = ''
+    if (Test-Path $noteFile) { $content = (Get-Content $noteFile -Raw -ErrorAction SilentlyContinue) }
+    $ok = ($content -match [regex]::Escape($marker))
+    Add-Step 'notepad-type-and-save' 'type marker in Notepad, Ctrl+S, verify file on disk' $ok ("file exists: {0}; content contains marker: {1}" -f (Test-Path $noteFile), $ok)
+} catch {
+    Add-Step 'notepad-type-and-save' 'type marker in Notepad, Ctrl+S, verify file on disk' $false ("exception: {0}" -f $_.Exception.Message)
+} finally {
+    if ($null -ne $np) { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
+}
+
+$allPass = -not ($steps | Where-Object { -not $_.pass })
+$out = [ordered]@{
+    harness = 'keyboard-only (synthetic tier)'
+    session = Get-SessionFacts
+    steps   = $steps
+    allPass = $allPass
+}
+$outPath = Join-Path $ResultsDir ("keyboard-{0}.json" -f $Prefix)
+($out | ConvertTo-Json -Depth 8) | Set-Content -Path $outPath -Encoding UTF8
+Write-StepResult -Path (Join-Path $ResultsDir ("step-keyboard-{0}.json" -f $Prefix)) `
+    -Step ("keyboard-only pass ({0})" -f $Prefix) -Status $(if ($allPass) { 'PASS' } else { 'FAIL' }) `
+    -Evidence ("{0}/{1} keyboard steps passed; see keyboard-{0}.json" -f @($steps | Where-Object { $_.pass }).Count, $steps.Count, $Prefix)
