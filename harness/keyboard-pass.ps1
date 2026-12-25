@@ -95,10 +95,12 @@ try {
             Add-Step 'mock-tab-to-open' 'TAB to the Open button' ($f2.name -eq 'Open') ("focused: {0}:{1}" -f $f2.controlType, $f2.name)
             [System.Windows.Forms.SendKeys]::SendWait(' ')
             Start-Sleep -Milliseconds 600
-            $textCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-            $texts = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCond)
+            # Search every descendant by name pattern: on this stack the
+            # status label does not surface as ControlType Text.
+            $allEls = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
             $statusText = ''
-            foreach ($t in $texts) { if ($t.Current.Name -match '^Opened:') { $statusText = $t.Current.Name } }
+            foreach ($t in $allEls) { if ($t.Current.Name -match '^Opened:') { $statusText = $t.Current.Name } }
             Add-Step 'mock-activate-open' 'SPACE activates Open; status readback' ($statusText -eq ("Opened: " + $marker)) ("status: '{0}'" -f $statusText)
         }
     }
@@ -113,9 +115,26 @@ $noteFile = Join-Path $WorkDir 'kb-notepad.txt'
 if (Test-Path $noteFile) { Remove-Item $noteFile -Force }
 $np = $null
 try {
-    $np = Start-Process -FilePath 'notepad.exe' -PassThru
+    $npStub = Start-Process -FilePath 'notepad.exe' -PassThru
     Start-Sleep -Seconds 5
-    $null = $shell.AppActivate($np.Id)
+    # The packaged Notepad activates under a different process than the
+    # launcher stub: find its window by title and activate that process.
+    $npWin0 = $null
+    $walker0 = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $w0 = $walker0.GetFirstChild($AE::RootElement)
+    while ($null -ne $w0) {
+        try {
+            if ($w0.Current.Name -match 'Notepad|Untitled') { $npWin0 = $w0; break }
+        } catch {}
+        $w0 = $walker0.GetNextSibling($w0)
+    }
+    if ($null -ne $npWin0) {
+        $np = Get-Process -Id $npWin0.Current.ProcessId -ErrorAction SilentlyContinue
+        $null = $shell.AppActivate($npWin0.Current.ProcessId)
+    } else {
+        $np = $npStub
+        $null = $shell.AppActivate($np.Id)
+    }
     Start-Sleep -Milliseconds 500
     [System.Windows.Forms.SendKeys]::SendWait($marker)
     Start-Sleep -Milliseconds 600
