@@ -1,0 +1,80 @@
+# E1 channel correctness, SSH arm: enable Windows OpenSSH Server, create a
+# throwaway local user with key-only auth (keypair generated in-job), prove
+# loopback command execution with structured readback, and prove password
+# authentication is refused. Windows PowerShell 5.1 compatible.
+param([Parameter(Mandatory=$true)][string]$ResultsDir)
+$ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot '..\harness\lib.ps1')
+
+$stepFile = Join-Path $ResultsDir 'step-ssh-loopback.json'
+$user = 'rdte-probe'
+$work = Join-Path $env:TEMP 'rdte-ssh'
+try {
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+
+    $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
+    if ($cap.State -ne 'Installed') {
+        Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
+    }
+
+    $key = Join-Path $work 'id_ed25519'
+    & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -t ed25519 -N '' -f $key -q
+    $pub = Get-Content ($key + '.pub') -Raw
+
+    $pw = ([guid]::NewGuid().ToString() + '!aA1')
+    if (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue)) {
+        New-LocalUser -Name $user -Password (ConvertTo-SecureString $pw -AsPlainText -Force) `
+            -PasswordNeverExpires -AccountNeverExpires | Out-Null
+    }
+
+    $sshDir = "C:\Users\$user\.ssh"
+    New-Item -ItemType Directory -Force -Path $sshDir | Out-Null
+    Set-Content -Path (Join-Path $sshDir 'authorized_keys') -Value $pub.Trim() -Encoding ASCII
+    icacls $sshDir /inheritance:r /grant "${user}:F" 'SYSTEM:F' | Out-Null
+    icacls (Join-Path $sshDir 'authorized_keys') /inheritance:r /grant "${user}:F" 'SYSTEM:F' | Out-Null
+
+    $cfgPath = 'C:\ProgramData\ssh\sshd_config'
+    $cfg = ''
+    if (Test-Path $cfgPath) { $cfg = Get-Content $cfgPath -Raw }
+    $cfg = "PubkeyAuthentication yes`r`nPasswordAuthentication no`r`n" + $cfg
+    Set-Content -Path $cfgPath -Value $cfg -Encoding ASCII
+
+    Set-Service -Name sshd -StartupType Automatic
+    Restart-Service -Name sshd -Force
+    Start-Sleep -Seconds 3
+
+    $inner = @'
+$r = [ordered]@{ whoami = (whoami); computer = $env:COMPUTERNAME; probe = 'rdte-ssh-ok' }
+$f = Join-Path $env:TEMP 'rdte-roundtrip.txt'
+Set-Content -Path $f -Value 'roundtrip-7f3a' -Encoding ASCII
+$r.roundtrip = (Get-Content $f -Raw).Trim()
+$r | ConvertTo-Json -Compress
+'@
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($inner))
+    $ssh = "$env:WINDIR\System32\OpenSSH\ssh.exe"
+    $out = & $ssh -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes `
+        "$user@localhost" "powershell -NoProfile -EncodedCommand $enc" 2>&1
+    $exit = $LASTEXITCODE
+    $parsed = $null
+    try { $parsed = ($out | Out-String) | ConvertFrom-Json } catch {}
+    $ok = ($exit -eq 0) -and ($null -ne $parsed) -and ($parsed.probe -eq 'rdte-ssh-ok') `
+        -and ($parsed.whoami -match [regex]::Escape($user)) -and ($parsed.roundtrip -eq 'roundtrip-7f3a')
+
+    $null = & $ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes `
+        -o PreferredAuthentications=password -o PubkeyAuthentication=no `
+        "$user@localhost" "echo should-not-run" 2>&1
+    $pwRefused = ($LASTEXITCODE -ne 0)
+
+    $status = if ($ok -and $pwRefused) { 'PASS' } else { 'FAIL' }
+    Write-StepResult -Path $stepFile -Step 'ssh loopback (E1)' -Status $status `
+        -Evidence ("loopback ssh as {0}: exit={1}, probe ok={2}, roundtrip ok={3}, password auth refused={4}" -f `
+            $user, $exit, ($null -ne $parsed -and $parsed.probe -eq 'rdte-ssh-ok'), `
+            ($null -ne $parsed -and $parsed.roundtrip -eq 'roundtrip-7f3a'), $pwRefused) `
+        -Data @{ whoami = if ($parsed) { $parsed.whoami } else { $null }
+                 remoteComputer = if ($parsed) { $parsed.computer } else { $null }
+                 passwordAuthRefused = $pwRefused
+                 session = Get-SessionFacts }
+} catch {
+    Write-StepResult -Path $stepFile -Step 'ssh loopback (E1)' -Status 'FAIL' `
+        -Evidence ("exception: {0}" -f $_.Exception.Message) -Data @{ session = Get-SessionFacts }
+}
