@@ -42,3 +42,5 @@ try {
     Write-StepResult -Path $stepFile -Step 'rustdesk install' -Status 'FAIL' `
         -Evidence ("exception: {0}" -f $_.Exception.Message) -Data @{ url = $url; session = Get-SessionFacts }
 }
+
+exit 0
