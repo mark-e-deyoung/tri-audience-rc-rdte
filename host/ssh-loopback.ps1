@@ -89,6 +89,10 @@ $r | ConvertTo-Json -Compress
         "$user@localhost" "powershell -NoProfile -EncodedCommand $enc" 2>&1
     $exit = $LASTEXITCODE
     $script:sshDebug = (($out | Out-String) -split "`n" | Where-Object { $_ -match 'debug1: (Offering|Server accepts|Authentications that can continue|signing|Sending command|Exit status)' } | Select-Object -First 10) -join ' | '
+    # The -v stream mixes debug lines into the captured output: the remote
+    # command's JSON is the last line that starts with '{'.
+    $jsonLine = (($out | Out-String) -split "`n" | Where-Object { $_ -match '^\s*\{' } | Select-Object -Last 1)
+    if ($jsonLine) { $out = $jsonLine }
 
     # Control arm: key auth for the current admin user through the
     # administrators_authorized_keys path. If the control works and the
