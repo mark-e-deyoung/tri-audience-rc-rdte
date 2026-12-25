@@ -36,6 +36,14 @@ try {
     # user (or SYSTEM): hand ownership of the whole home tree to the user.
     icacls "C:\Users\$user" /setowner $user /T /C 2>$null | Out-Null
     icacls "C:\Users\$user" /grant "${user}:F" 2>$null | Out-Null
+    # Documented Windows OpenSSH behaviour: members of the Administrators
+    # group do NOT use ~/.ssh/authorized_keys - sshd reads
+    # C:\ProgramData\ssh\administrators_authorized_keys for them instead.
+    # The probe user joins Administrators below (AllowGroups), so the key
+    # must exist in both places.
+    $adminKeys = 'C:\ProgramData\ssh\administrators_authorized_keys'
+    Set-Content -Path $adminKeys -Value $pub.Trim() -Encoding ASCII
+    icacls $adminKeys /inheritance:r /grant 'SYSTEM:F' 'Administrators:F' | Out-Null
 
     $cfgPath = 'C:\ProgramData\ssh\sshd_config'
     $cfg = ''
@@ -77,9 +85,26 @@ $r | ConvertTo-Json -Compress
 '@
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($inner))
     $ssh = "$env:WINDIR\System32\OpenSSH\ssh.exe"
-    $out = & $ssh -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes `
+    $out = & $ssh -v -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes `
         "$user@localhost" "powershell -NoProfile -EncodedCommand $enc" 2>&1
     $exit = $LASTEXITCODE
+    $script:sshDebug = (($out | Out-String) -split "`n" | Where-Object { $_ -match 'debug1: (Offering|Server accepts|Authentications that can continue|signing|Sending command|Exit status)' } | Select-Object -First 10) -join ' | '
+
+    # Control arm: key auth for the current admin user through the
+    # administrators_authorized_keys path. If the control works and the
+    # probe user does not, the delta is probe-user-specific (profile /
+    # home resolution); if both fail, it is config or key handling.
+    $key2 = Join-Path $work 'id_admin'
+    & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -t ed25519 -N '' -f $key2 -q
+    $pub2 = (Get-Content ($key2 + '.pub') -Raw).Trim()
+    $adminKeys = 'C:\ProgramData\ssh\administrators_authorized_keys'
+    Set-Content -Path $adminKeys -Value $pub2 -Encoding ASCII
+    icacls $adminKeys /inheritance:r /grant 'Administrators:F' 'SYSTEM:F' | Out-Null
+    $adminUser = ($env:USERNAME)
+    $outAdmin = & $ssh -i $key2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes `
+        "$adminUser@localhost" "powershell -NoProfile -EncodedCommand $enc" 2>&1
+    $script:controlExit = $LASTEXITCODE
+    $script:controlOk = (($outAdmin | Out-String) -match 'rdte-ssh-ok')
     $parsed = $null
     try { $parsed = ($out | Out-String) | ConvertFrom-Json } catch {}
     $ok = ($exit -eq 0) -and ($null -ne $parsed) -and ($parsed.probe -eq 'rdte-ssh-ok') `
@@ -99,6 +124,9 @@ $r | ConvertTo-Json -Compress
                  remoteComputer = if ($parsed) { $parsed.computer } else { $null }
                  passwordAuthRefused = $pwRefused
                  sshdListening = $listening
+                 controlAdminKeyAuthOk = $script:controlOk
+                 controlAdminExit = $script:controlExit
+                 sshDebugLines = $script:sshDebug
                  allowGroupsInShippedConfig = $script:allowGroupsFound
                  probeUserGroups = @(Get-LocalGroup | ForEach-Object { if (Get-LocalGroupMember -Group $_.Name -Member $user -ErrorAction SilentlyContinue) { $_.Name } })
                  sshdLogTail = $(try { (Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 6 -ErrorAction Stop |
