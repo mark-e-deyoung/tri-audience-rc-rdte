@@ -17,7 +17,15 @@ try {
             -Data @{ url = $url }
         return
     }
-    $p = Start-Process -FilePath $exe -ArgumentList '/S' -PassThru -Wait
+    # The RustDesk installer binary doubles as the application: after a
+    # silent install it may keep running as the app instead of exiting.
+    # Wait bounded, then judge by the installed exe's presence, not by the
+    # installer process's lifetime.
+    $p = Start-Process -FilePath $exe -ArgumentList '--silent-install' -PassThru
+    $exited = $p.WaitForExit(180000)
+    if (-not $exited) { Write-Host 'installer process still running after 180s (expected if it became the app); continuing' }
+    $installExit = if ($exited) { $p.ExitCode } else { -1 }
+    Start-Sleep -Seconds 5
     $installed = 'C:\Program Files\RustDesk\RustDesk.exe'
     $found = Test-Path $installed
     if (-not $found) {
@@ -34,8 +42,8 @@ try {
     }
     $svc = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue
     Write-StepResult -Path $stepFile -Step 'rustdesk install' -Status $(if ($found) { 'PASS' } else { 'FAIL' }) `
-        -Evidence ("sha256 verified; installer exit={0}; exe present={1}; launched pid={2} window='{3}'; service={4}" -f `
-            $p.ExitCode, $found, $(if ($proc) { $proc.Id } else { -1 }), $title, `
+        -Evidence ("sha256 verified; installer exited={0} exit={1}; exe present={2}; launched pid={3} window='{4}'; service={5}" -f `
+            $exited, $installExit, $found, $(if ($proc) { $proc.Id } else { -1 }), $title, `
             $(if ($svc) { $svc.Status } else { 'absent' })) `
         -Data @{ url = $url; sha256 = $sha; exePath = $installed; session = Get-SessionFacts }
 } catch {
