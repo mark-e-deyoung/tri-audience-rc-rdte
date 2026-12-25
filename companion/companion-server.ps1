@@ -23,21 +23,54 @@ try {
     $msaaCode = @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+
+[ComImport, Guid("618736E0-3C3D-11CF-810C-00AA00389B71"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
+public interface IAccessibleBridge
+{
+    [DispId(-5004)] string get_accValue(object varChild);
+    [DispId(-5004)] void set_accValue(object varChild, string pszValue);
+    [DispId(-5018)] void accDoDefaultAction(object varChild);
+}
+
 public static class MsaaBridge
 {
     [DllImport("oleacc.dll")]
     private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint dwObjectID, ref Guid refiid, [MarshalAs(UnmanagedType.Interface)] out object ppvObject);
-    private static object Acc(long hwnd)
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, StringBuilder lParam);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private const int WM_SETTEXT = 0x000C;
+    private const int WM_GETTEXT = 0x000D;
+    private const int WM_GETTEXTLENGTH = 0x000E;
+    private const int BM_CLICK = 0x00F5;
+    private const uint OBJID_WINDOW = 0x00000000;
+    private const uint OBJID_CLIENT = 0xFFFFFFFC;
+
+    private static IAccessibleBridge Acc(long hwnd, uint objId)
     {
-        Guid iid = new Guid("{618736E0-3C3D-11CF-810C-00AA00389B71}");
+        Guid iid = typeof(IAccessibleBridge).GUID;
         object obj;
-        int hr = AccessibleObjectFromWindow(new IntPtr(hwnd), 0, ref iid, out obj);
+        int hr = AccessibleObjectFromWindow(new IntPtr(hwnd), objId, ref iid, out obj);
         if (hr != 0 || obj == null) throw new InvalidOperationException("AccessibleObjectFromWindow failed: 0x" + hr.ToString("X8"));
-        return obj;
+        return (IAccessibleBridge)obj;
     }
-    public static string GetValue(long hwnd) { dynamic acc = Acc(hwnd); object v = acc.accValue[0]; return v == null ? "" : v.ToString(); }
-    public static void SetValue(long hwnd, string value) { dynamic acc = Acc(hwnd); acc.accValue[0] = value; }
-    public static void DoDefaultAction(long hwnd) { dynamic acc = Acc(hwnd); acc.accDoDefaultAction(0); }
+    public static string GetValue(long hwnd) { string v = Acc(hwnd, OBJID_CLIENT).get_accValue(0); return v == null ? "" : v; }
+    public static void SetValue(long hwnd, string value) { Acc(hwnd, OBJID_CLIENT).set_accValue(0, value); }
+    public static void DoDefaultAction(long hwnd) { Acc(hwnd, OBJID_WINDOW).accDoDefaultAction(0); }
+    public static string GetWindowText(long hwnd)
+    {
+        int len = (int)SendMessage(new IntPtr(hwnd), WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero);
+        StringBuilder sb = new StringBuilder(len + 2);
+        SendMessage(new IntPtr(hwnd), WM_GETTEXT, (IntPtr)sb.Capacity, sb);
+        return sb.ToString();
+    }
+    public static void SetWindowText(long hwnd, string value) { SendMessage(new IntPtr(hwnd), WM_SETTEXT, IntPtr.Zero, value); }
+    public static void ClickViaMessage(long hwnd) { SendMessage(new IntPtr(hwnd), BM_CLICK, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
     Add-Type -TypeDefinition $msaaCode -ReferencedAssemblies 'Microsoft.CSharp' -Language CSharp
@@ -162,9 +195,22 @@ function Handle-Request($req) {
                                 if (-not $script:msaaAvailable) { throw 'msaa bridge unavailable' }
                                 $h = [long]$el.Current.NativeWindowHandle
                                 if ($h -eq 0) { throw 'element has no native window handle' }
-                                [MsaaBridge]::SetValue($h, [string]$req.value)
-                                $readback3 = [MsaaBridge]::GetValue($h)
-                                $resp = @{ ok=($readback3 -eq [string]$req.value); value=$readback3; via='MSAA' }
+                                # WM_SETTEXT first (the dynamic accValue set
+                                # did not stick on this surface in run 4),
+                                # accValue as the second attempt; readback
+                                # decides which rung, if any, worked.
+                                $doneSet = $false; $viaUsed = ''; $readback3 = ''
+                                try {
+                                    [MsaaBridge]::SetWindowText($h, [string]$req.value)
+                                    $readback3 = [MsaaBridge]::GetWindowText($h)
+                                    if ($readback3 -eq [string]$req.value) { $doneSet = $true; $viaUsed = 'MSAA.WM_SETTEXT' }
+                                } catch {}
+                                if (-not $doneSet) {
+                                    [MsaaBridge]::SetValue($h, [string]$req.value)
+                                    $readback3 = [MsaaBridge]::GetValue($h)
+                                    if ($readback3 -eq [string]$req.value) { $doneSet = $true; $viaUsed = 'MSAA.accValue' }
+                                }
+                                $resp = @{ ok=$doneSet; value=$readback3; via=$viaUsed }
                             } catch { $resp = @{ ok=$false; error="set-value failed: $($_.Exception.Message)" } }
                         }
                     }
@@ -190,8 +236,16 @@ function Handle-Request($req) {
                                 if (-not $script:msaaAvailable) { throw 'msaa bridge unavailable' }
                                 $h2 = [long]$el.Current.NativeWindowHandle
                                 if ($h2 -eq 0) { throw 'element has no native window handle' }
-                                [MsaaBridge]::DoDefaultAction($h2)
-                                $resp = @{ ok=$true; via='MSAA.DoDefaultAction' }
+                                # BM_CLICK first (accDoDefaultAction reported
+                                # success in run 4 but produced no click
+                                # effect on this surface).
+                                try {
+                                    [MsaaBridge]::ClickViaMessage($h2)
+                                    $resp = @{ ok=$true; via='MSAA.BM_CLICK' }
+                                } catch {
+                                    [MsaaBridge]::DoDefaultAction($h2)
+                                    $resp = @{ ok=$true; via='MSAA.DoDefaultAction' }
+                                }
                             } catch {
                                 try { $el.SetFocus(); Start-Sleep -Milliseconds 200; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(' '); $resp = @{ ok=$true; via='focus+space-fallback' } }
                                 catch { $resp = @{ ok=$false; error="invoke failed: $($_.Exception.Message)" } }
