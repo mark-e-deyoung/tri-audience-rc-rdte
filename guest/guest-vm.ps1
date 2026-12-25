@@ -72,11 +72,20 @@ try {
     $isoSize = (Get-Item $isoPath).Length
 
     $img = Mount-DiskImage -ImagePath $isoPath -PassThru
+    Start-Sleep -Seconds 3
     $letter = ($img | Get-Volume).DriveLetter
+    $wimPath = $null
+    foreach ($cand in @('install.wim', 'install.esd')) {
+        $p = "${letter}:\sources\$cand"
+        if (Test-Path $p) { $wimPath = $p; break }
+    }
     $names = @()
-    $dismOut = & dism.exe /Get-WimInfo /WimFile:("${letter}:\sources\install.wim") 2>&1 | Out-String
-    foreach ($line in ($dismOut -split "`n")) {
-        if ($line -match '^\s*Name\s*:\s*(.+)$') { $names += $Matches[1].Trim() }
+    $dismOut = ''
+    if ($wimPath) {
+        $dismOut = & dism.exe /Get-WimInfo /WimFile:$wimPath 2>&1 | Out-String
+        foreach ($line in ($dismOut -split "`n")) {
+            if ($line -match 'Name\s*:\s*(.+?)\s*$') { $names += $Matches[1].Trim() }
+        }
     }
     Dismount-DiskImage -ImagePath $isoPath | Out-Null
     $imageName = $names | Where-Object { $_ -match 'Enterprise Evaluation' } | Select-Object -First 1
@@ -84,7 +93,10 @@ try {
     if (-not $imageName) { $imageName = $names | Where-Object { $_ -match 'Pro' } | Select-Object -First 1 }
     if (-not $imageName -and $names.Count -gt 0) { $imageName = $names[0] }
     if (-not $imageName) {
-        Fail-And-Exit 'evaluation iso acquisition' $isoFile 'no installable image name found in install.wim' @{ downloadHost = $isoHost; isoSha256 = $isoHash; session = Get-SessionFacts }
+        Fail-And-Exit 'evaluation iso acquisition' $isoFile 'no installable image name found in the install image' `
+            @{ downloadHost = $isoHost; isoSha256 = $isoHash; driveLetter = "$letter"; wimPath = $wimPath
+               dismTail = (($dismOut -split "`n" | Select-Object -Last 12) -join ' | ')
+               session = Get-SessionFacts }
     }
     Write-StepResult -Path (Join-Path $ResultsDir $isoFile) -Step 'evaluation iso acquisition' -Status 'PASS' `
         -Evidence ("ISO from {0}: {1} bytes, sha256 {2}; selected image '{3}' of {4} in install.wim" -f `
