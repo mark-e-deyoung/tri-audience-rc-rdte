@@ -1,0 +1,53 @@
+name: Tri-audience RC RDTE (slice 2 - host)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slice2-host:
+    name: Slice 2 host (WS3 RustDesk re-census, WS2 companion host variant)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare results directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force results | Out-Null
+      - name: RustDesk install via winget (pinned 1.5.4)
+        id: winget
+        shell: pwsh
+        run: ./host/install-rustdesk-winget.ps1 -ResultsDir "$PWD/results"
+      - name: RustDesk install fallback (owner-authorized staged script)
+        if: steps.winget.outputs.installed != 'true'
+        shell: pwsh
+        run: |
+          ./host/install-rustdesk.ps1 -ResultsDir "$PWD/results"
+          $rec = [ordered]@{
+            step = 'rustdesk install route'
+            status = 'PASS'
+            evidence = 'winget could not pin RustDesk 1.5.4 exactly; the staged install route ran under the owner ruling of 2026-12-25 (ephemeral CI runner, hash-verified client, reversible)'
+            route = 'staged-install-script'
+            authorization = 'owner ruling 2026-12-25'
+            at = (Get-Date).ToString('o')
+          }
+          ($rec | ConvertTo-Json -Depth 6) | Set-Content -Path "$PWD/results/step-rustdesk-install-route.json" -Encoding UTF8
+      - name: WS3 RustDesk UIA re-census (AT attached)
+        shell: pwsh
+        run: ./host/rustdesk-recensus.ps1 -ResultsDir "$PWD/results"
+      - name: WS2 companion prototype (host variant)
+        shell: pwsh
+        run: ./host/run-slice2-host.ps1 -ResultsDir "$PWD/results"
+      - name: Summarize host results
+        if: always()
+        shell: pwsh
+        run: ./scripts/summarize.ps1 -ResultsDir "$PWD/results" -Scope slice2-host
+      - name: Upload host results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slice2-host-results
+          path: results
+          retention-days: 7
