@@ -57,3 +57,5 @@ try {
         -Evidence ("exception: {0}" -f $_.Exception.Message) `
         -Data @{ url = $url; provenance = 'publisher CDN (download3.omnissa.com)'; session = Get-SessionFacts }
 }
+
+exit 0
