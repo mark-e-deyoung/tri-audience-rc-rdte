@@ -60,7 +60,10 @@ try {
 # --- RustDesk in the guest -------------------------------------------------
 $rdExe = Join-Path $payloadDir 'installers\rustdesk.exe'
 try {
-    $p = Start-Process -FilePath $rdExe -ArgumentList '/S' -PassThru -Wait
+    $p = Start-Process -FilePath $rdExe -ArgumentList '--silent-install' -PassThru
+    $exited = $p.WaitForExit(180000)
+    $installExit = if ($exited) { $p.ExitCode } else { -1 }
+    Start-Sleep -Seconds 5
     $installed = 'C:\Program Files\RustDesk\RustDesk.exe'
     if (Test-Path $installed) {
         Start-Process -FilePath $installed | Out-Null
@@ -68,7 +71,7 @@ try {
     }
     Write-StepResult -Path (Join-Path $resultsDir 'step-guest-rustdesk-install.json') -Step 'rustdesk install (guest)' `
         -Status $(if (Test-Path $installed) { 'PASS' } else { 'FAIL' }) `
-        -Evidence ("installer exit={0}; exe present={1}" -f $p.ExitCode, (Test-Path $installed)) `
+        -Evidence ("installer exited={0} exit={1}; exe present={2}" -f $exited, $installExit, (Test-Path $installed)) `
         -Data @{ session = Get-SessionFacts }
 } catch {
     Write-StepResult -Path (Join-Path $resultsDir 'step-guest-rustdesk-install.json') -Step 'rustdesk install (guest)' `
