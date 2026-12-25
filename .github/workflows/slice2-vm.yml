@@ -1,0 +1,32 @@
+name: Tri-audience RC RDTE (slice 2 - nested VM)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slice2-vm:
+    name: Slice 2 nested VM (WS1 guest install fix, WS2 companion guest variant)
+    runs-on: windows-2025
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare results directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force vm-results | Out-Null
+      - name: Build guest, run slice-2 in-guest harness, drive companion, collect
+        shell: pwsh
+        run: ./guest/guest-vm2.ps1 -ResultsDir "$PWD/vm-results"
+      - name: Summarize VM results
+        if: always()
+        shell: pwsh
+        run: ./scripts/summarize.ps1 -ResultsDir "$PWD/vm-results" -Scope slice2-vm
+      - name: Upload VM results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slice2-vm-results
+          path: vm-results
+          retention-days: 7
