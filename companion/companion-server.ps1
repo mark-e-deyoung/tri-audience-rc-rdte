@@ -40,6 +40,7 @@ function Get-Patterns($el) {
         SelectionItem = [System.Windows.Automation.SelectionItemPattern]::Pattern
         ExpandCollapse = [System.Windows.Automation.ExpandCollapsePattern]::Pattern
         Text = [System.Windows.Automation.TextPattern]::Pattern
+        LegacyIAccessible = [System.Windows.Automation.LegacyIAccessiblePattern]::Pattern
     }
     foreach ($k in $map.Keys) { try { if ($el.GetCurrentPattern($map[$k])) { $clean += $k } } catch {} }
     return $clean
@@ -108,8 +109,18 @@ function Handle-Request($req) {
                         $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                         $vp.SetValue([string]$req.value)
                         $readback = $vp.Current.Value
-                        $resp = @{ ok=($readback -eq [string]$req.value); value=$readback }
-                    } catch { $resp = @{ ok=$false; error="set-value failed: $($_.Exception.Message)" } }
+                        $resp = @{ ok=($readback -eq [string]$req.value); value=$readback; via='ValuePattern' }
+                    } catch {
+                        # MSAA-bridged elements (e.g. WinForms controls) expose
+                        # no ValuePattern; the legacy IAccessible bridge does
+                        # carry a writable value for edit fields.
+                        try {
+                            $lp = $el.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
+                            $lp.SetValue([string]$req.value)
+                            $readback2 = $lp.Current.Value
+                            $resp = @{ ok=($readback2 -eq [string]$req.value); value=$readback2; via='LegacyIAccessible' }
+                        } catch { $resp = @{ ok=$false; error="set-value failed: $($_.Exception.Message)" } }
+                    }
                 }
             }
             'invoke' {
@@ -121,8 +132,14 @@ function Handle-Request($req) {
                         $ip.Invoke()
                         $resp = @{ ok=$true; via='InvokePattern' }
                     } catch {
-                        try { $el.SetFocus(); Start-Sleep -Milliseconds 200; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(' '); $resp = @{ ok=$true; via='focus+space-fallback' } }
-                        catch { $resp = @{ ok=$false; error="invoke failed: $($_.Exception.Message)" } }
+                        try {
+                            $lp2 = $el.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
+                            $lp2.DoDefaultAction()
+                            $resp = @{ ok=$true; via='LegacyIAccessible.DoDefaultAction' }
+                        } catch {
+                            try { $el.SetFocus(); Start-Sleep -Milliseconds 200; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(' '); $resp = @{ ok=$true; via='focus+space-fallback' } }
+                            catch { $resp = @{ ok=$false; error="invoke failed: $($_.Exception.Message)" } }
+                        }
                     }
                 }
             }
