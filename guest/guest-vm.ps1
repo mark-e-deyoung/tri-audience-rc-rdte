@@ -128,9 +128,11 @@ try {
     Set-Content -Path (Join-Path $stage 'autounattend.xml') -Value $unattend -Encoding UTF8
 
     New-VHD -Path $payloadVhd -SizeBytes 3GB -Dynamic | Out-Null
-    $disk = Mount-VHD -Path $payloadVhd -PassThru
-    Initialize-Disk -Number $disk.Number -PartitionStyle GPT | Out-Null
-    $part = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+    Mount-VHD -Path $payloadVhd | Out-Null
+    $diskNum = (Get-VHD -Path $payloadVhd).DiskNumber
+    if ($null -eq $diskNum) { throw 'payload VHD mounted but DiskNumber unavailable' }
+    Initialize-Disk -Number $diskNum -PartitionStyle GPT | Out-Null
+    $part = New-Partition -DiskNumber $diskNum -UseMaximumSize -AssignDriveLetter
     Format-Volume -Partition $part -FileSystem NTFS -NewFileSystemLabel 'PAYLOAD' -Confirm:$false | Out-Null
     $rootLetter = $part.DriveLetter
     Copy-Item -Recurse -Force (Join-Path $stage '*') ("${rootLetter}:\")
@@ -181,12 +183,13 @@ try {
     if ($vmEnd.State -ne 'Off') { Stop-VM -Name 'rdte-guest' -TurnOff -Force }
     Start-Sleep -Seconds 10
 
-    $disk = Mount-VHD -Path $payloadVhd -ReadOnly -PassThru
-    $vol = $disk | Get-Disk | Get-Partition | Where-Object { $_.DriveLetter } | Select-Object -First 1
+    Mount-VHD -Path $payloadVhd -ReadOnly | Out-Null
+    Start-Sleep -Seconds 3
+    $vol = Get-Volume | Where-Object { $_.FileSystemLabel -eq 'PAYLOAD' } | Select-Object -First 1
     $guestResults = Join-Path $ResultsDir 'guest'
     New-Item -ItemType Directory -Force -Path $guestResults | Out-Null
     $collected = 0
-    if ($vol) {
+    if ($vol -and $vol.DriveLetter) {
         $src = ("{0}:\results" -f $vol.DriveLetter)
         if (Test-Path $src) {
             Copy-Item -Recurse -Force (Join-Path $src '*') $guestResults
