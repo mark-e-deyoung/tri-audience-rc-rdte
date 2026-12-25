@@ -33,8 +33,9 @@ try {
     icacls $sshDir /inheritance:r /grant "${user}:F" 'SYSTEM:F' | Out-Null
     icacls (Join-Path $sshDir 'authorized_keys') /inheritance:r /grant "${user}:F" 'SYSTEM:F' | Out-Null
     # Windows OpenSSH refuses key files whose owner is not the logging-in
-    # user (or SYSTEM): hand ownership of .ssh and its contents to the user.
-    icacls $sshDir /setowner $user /T | Out-Null
+    # user (or SYSTEM): hand ownership of the whole home tree to the user.
+    icacls "C:\Users\$user" /setowner $user /T /C 2>$null | Out-Null
+    icacls "C:\Users\$user" /grant "${user}:F" 2>$null | Out-Null
 
     $cfgPath = 'C:\ProgramData\ssh\sshd_config'
     $cfg = ''
@@ -82,6 +83,8 @@ $r | ConvertTo-Json -Compress
                  remoteComputer = if ($parsed) { $parsed.computer } else { $null }
                  passwordAuthRefused = $pwRefused
                  sshdListening = $listening
+                 sshdLogTail = $(try { (Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 6 -ErrorAction Stop |
+                     ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' | ' } catch { 'no OpenSSH/Operational events readable' })
                  sshOutputTail = (($out | Out-String).Trim() -split "`n" | Select-Object -Last 3) -join ' | '
                  session = Get-SessionFacts }
 } catch {
