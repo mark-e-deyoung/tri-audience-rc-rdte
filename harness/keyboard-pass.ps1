@@ -63,33 +63,36 @@ try {
         # place focus on the first control.
         $null = $shell.AppActivate($mock.Id)
         Start-Sleep -Seconds 1
-        # Tab until an Edit control has focus. Identification is by control
-        # type + name, not AutomationId: WinForms on this stack surfaces
-        # native window handles as AutomationIds (observed in the census),
-        # while names carry the semantics.
+        # Tab until the input field has focus. Identification cannot use
+        # AutomationId (WinForms surfaces native handles there) nor the
+        # control type (the MSAA bridge reports these controls as Pane).
+        # What is stable on this stack: the tab cycle is fixed, every
+        # button carries its text as the UIA name, and the text field is
+        # the one tab stop whose name is empty. Land on the empty-named
+        # stop and verify end-to-end via the status line.
         $reached = $false; $trail = @(); $inputEl = $null
-        for ($i = 0; $i -lt 10; $i++) {
+        for ($i = 0; $i -lt 12; $i++) {
             [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
             Start-Sleep -Milliseconds 400
             $f = Get-Focused
             $trail += ("{0}:{1}" -f $f.controlType, $f.name)
-            if ($f.controlType -eq 'Edit') {
+            if (($null -eq $f.name -or $f.name -eq '') -and $i -ge 1) {
                 $reached = $true
                 try { $inputEl = $AE::FocusedElement } catch {}
                 break
             }
         }
-        Add-Step 'mock-tab-to-input' 'TAB navigation to the input field (Edit control)' $reached ("focus trail: {0}" -f ($trail -join ' -> '))
+        Add-Step 'mock-tab-to-input' 'TAB navigation to the (empty-named) input field' $reached ("focus trail: {0}" -f ($trail -join ' -> '))
         if ($reached) {
             [System.Windows.Forms.SendKeys]::SendWait($marker)
             Start-Sleep -Milliseconds 400
             $val = ''
-            try { $val = $inputEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch {}
-            Add-Step 'mock-type-marker' 'type marker text by keyboard' ($val -eq $marker) ("input value readback: '{0}'" -f $val)
+            try { $val = $inputEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { $val = '(no ValuePattern)' }
+            Add-Step 'mock-type-marker' 'type marker text by keyboard (best-effort value readback)' ($val -eq $marker) ("input value readback: '{0}'" -f $val)
             [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
             Start-Sleep -Milliseconds 400
             $f2 = Get-Focused
-            Add-Step 'mock-tab-to-open' 'TAB to the Open button' ($f2.controlType -eq 'Button' -and $f2.name -eq 'Open') ("focused: {0}:{1}" -f $f2.controlType, $f2.name)
+            Add-Step 'mock-tab-to-open' 'TAB to the Open button' ($f2.name -eq 'Open') ("focused: {0}:{1}" -f $f2.controlType, $f2.name)
             [System.Windows.Forms.SendKeys]::SendWait(' ')
             Start-Sleep -Milliseconds 600
             $textCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
@@ -115,7 +118,25 @@ try {
     $null = $shell.AppActivate($np.Id)
     Start-Sleep -Milliseconds 500
     [System.Windows.Forms.SendKeys]::SendWait($marker)
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 600
+    # Typing leg verified independently of saving: read the document text
+    # back through UIA TextPattern on the Notepad window.
+    $docText = ''
+    try {
+        $npWin = Wait-WindowForProcess -ProcessId $np.Id -TimeoutSec 10
+        if ($null -ne $npWin) {
+            $all = $npWin.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($el in $all) {
+                try {
+                    $tp = $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+                    $docText = $tp.DocumentRange.GetText(-1)
+                    if ($docText) { break }
+                } catch {}
+            }
+        }
+    } catch {}
+    Add-Step 'notepad-type' 'type marker in Notepad; UIA TextPattern readback' ($docText -match [regex]::Escape($marker)) ("document text readback length: {0}; contains marker: {1}" -f $docText.Length, ($docText -match [regex]::Escape($marker)))
     [System.Windows.Forms.SendKeys]::SendWait('^s')
     Start-Sleep -Seconds 3
     if (-not (Test-Path $noteFile)) {
@@ -155,9 +176,9 @@ try {
     $content = ''
     if (Test-Path $noteFile) { $content = (Get-Content $noteFile -Raw -ErrorAction SilentlyContinue) }
     $ok = ($content -match [regex]::Escape($marker))
-    Add-Step 'notepad-type-and-save' 'type marker in Notepad, Ctrl+S, verify file on disk' $ok ("file exists: {0}; content contains marker: {1}" -f (Test-Path $noteFile), $ok)
+    Add-Step 'notepad-save' 'Ctrl+S, save dialog via UIA, verify file on disk' $ok ("file exists: {0}; content contains marker: {1}" -f (Test-Path $noteFile), $ok)
 } catch {
-    Add-Step 'notepad-type-and-save' 'type marker in Notepad, Ctrl+S, verify file on disk' $false ("exception: {0}" -f $_.Exception.Message)
+    Add-Step 'notepad-save' 'Ctrl+S, save dialog via UIA, verify file on disk' $false ("exception: {0}" -f $_.Exception.Message)
 } finally {
     if ($null -ne $np) { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
 }
