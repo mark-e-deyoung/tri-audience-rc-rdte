@@ -40,9 +40,14 @@ function Get-Patterns($el) {
         SelectionItem = [System.Windows.Automation.SelectionItemPattern]::Pattern
         ExpandCollapse = [System.Windows.Automation.ExpandCollapsePattern]::Pattern
         Text = [System.Windows.Automation.TextPattern]::Pattern
-        LegacyIAccessible = [System.Windows.Automation.LegacyIAccessiblePattern]::Pattern
     }
     foreach ($k in $map.Keys) { try { if ($el.GetCurrentPattern($map[$k])) { $clean += $k } } catch {} }
+    # LegacyIAccessible is probed separately: if its type cannot be resolved
+    # in this runtime, only the legacy listing is lost, never the snapshot.
+    try {
+        $legacyPattern = [System.Windows.Automation.LegacyIAccessiblePattern]::Pattern
+        if ($el.GetCurrentPattern($legacyPattern)) { $clean += 'LegacyIAccessible' }
+    } catch {}
     return $clean
 }
 function Walk-Element($el, [int]$depth, [int]$maxDepth, [ref]$count, [int]$maxNodes) {
@@ -80,7 +85,7 @@ function Do-Snapshot([string]$process) {
     $pids = @($procs | ForEach-Object { $_.Id })
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $win = $walker.GetFirstChild($AE::RootElement)
-    $windows = @(); $total = 0
+    $windows = @(); $total = 0; $walkError = ''
     while ($null -ne $win) {
         try {
             if ($pids -contains $win.Current.ProcessId) {
@@ -89,10 +94,10 @@ function Do-Snapshot([string]$process) {
                 $total += $count.Value
                 $windows += @{ title = $win.Current.Name; processId = $win.Current.ProcessId; elementCount = $count.Value; tree = $tree }
             }
-        } catch {}
+        } catch { $walkError = $_.Exception.Message }
         $win = $walker.GetNextSibling($win)
     }
-    if ($windows.Count -eq 0) { return @{ ok=$false; error="no top-level window for process: $process" } }
+    if ($windows.Count -eq 0) { return @{ ok=$false; error="no top-level window for process: $process; walkError: $walkError" } }
     return @{ ok=$true; windows=$windows; elementCount=$total }
 }
 function Handle-Request($req) {
