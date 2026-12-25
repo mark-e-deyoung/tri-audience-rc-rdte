@@ -40,6 +40,22 @@ try {
     $cfgPath = 'C:\ProgramData\ssh\sshd_config'
     $cfg = ''
     if (Test-Path $cfgPath) { $cfg = Get-Content $cfgPath -Raw }
+    # The runner image's shipped sshd_config carries an AllowGroups
+    # restriction that silently denies users outside the listed groups
+    # (observed in the sshd event log). Honour it: join the probe user to
+    # the first listed group that exists locally, and record what was found.
+    $script:allowGroupsFound = @()
+    foreach ($line in ($cfg -split "`n")) {
+        if ($line -match '^\s*AllowGroups\s+(.+)$') {
+            $script:allowGroupsFound = @($Matches[1].Trim() -split '\s+')
+        }
+    }
+    foreach ($g in $script:allowGroupsFound) {
+        if (Get-LocalGroup -Name $g -ErrorAction SilentlyContinue) {
+            Add-LocalGroupMember -Group $g -Member $user -ErrorAction SilentlyContinue
+            break
+        }
+    }
     $cfg = "PubkeyAuthentication yes`r`nPasswordAuthentication no`r`n" + $cfg
     Set-Content -Path $cfgPath -Value $cfg -Encoding ASCII
 
@@ -83,6 +99,8 @@ $r | ConvertTo-Json -Compress
                  remoteComputer = if ($parsed) { $parsed.computer } else { $null }
                  passwordAuthRefused = $pwRefused
                  sshdListening = $listening
+                 allowGroupsInShippedConfig = $script:allowGroupsFound
+                 probeUserGroups = @(Get-LocalGroup | ForEach-Object { if (Get-LocalGroupMember -Group $_.Name -Member $user -ErrorAction SilentlyContinue) { $_.Name } })
                  sshdLogTail = $(try { (Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 6 -ErrorAction Stop |
                      ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' | ' } catch { 'no OpenSSH/Operational events readable' })
                  sshOutputTail = (($out | Out-String).Trim() -split "`n" | Select-Object -Last 3) -join ' | '
