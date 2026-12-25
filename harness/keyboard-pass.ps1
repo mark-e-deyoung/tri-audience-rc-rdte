@@ -58,10 +58,11 @@ try {
     $win = Wait-WindowForProcess -ProcessId $mock.Id -TimeoutSec 30
     Add-Step 'mock-launch' 'start simulated desktop app' ($null -ne $win) ("window found: {0}" -f ($null -ne $win))
     if ($null -ne $win) {
+        # Do not SetFocus on the top-level window (not UIA-focusable in
+        # every session): activate the app and let the form's own tab order
+        # place focus on the first control.
         $null = $shell.AppActivate($mock.Id)
         Start-Sleep -Seconds 1
-        $win.SetFocus()
-        Start-Sleep -Milliseconds 500
         # Tab until the input field has focus (tab order is fixed by the app).
         $reached = $false; $trail = @()
         for ($i = 0; $i -lt 8; $i++) {
@@ -102,7 +103,7 @@ $noteFile = Join-Path $WorkDir 'kb-notepad.txt'
 if (Test-Path $noteFile) { Remove-Item $noteFile -Force }
 $np = $null
 try {
-    $np = Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $noteFile) -PassThru
+    $np = Start-Process -FilePath 'notepad.exe' -PassThru
     Start-Sleep -Seconds 5
     $null = $shell.AppActivate($np.Id)
     Start-Sleep -Milliseconds 500
@@ -111,11 +112,36 @@ try {
     [System.Windows.Forms.SendKeys]::SendWait('^s')
     Start-Sleep -Seconds 3
     if (-not (Test-Path $noteFile)) {
-        # A save dialog may be open: type the target path and confirm.
-        [System.Windows.Forms.SendKeys]::SendWait($noteFile)
-        Start-Sleep -Milliseconds 300
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-        Start-Sleep -Seconds 3
+        # Save dialog: locate it in the Notepad process (class #32770),
+        # set the file-name field through UIA, and confirm.
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $dlg = $null
+        $winEl = $walker.GetFirstChild($AE::RootElement)
+        while ($null -ne $winEl) {
+            try {
+                if ($winEl.Current.ProcessId -eq $np.Id -and $winEl.Current.ClassName -eq '#32770') { $dlg = $winEl; break }
+            } catch {}
+            $winEl = $walker.GetNextSibling($winEl)
+        }
+        if ($null -ne $dlg) {
+            $editCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+            $edits = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
+            foreach ($e in $edits) {
+                try {
+                    $vp = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                    $vp.SetValue($noteFile)
+                    break
+                } catch {}
+            }
+            Start-Sleep -Milliseconds 300
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Seconds 3
+        } else {
+            [System.Windows.Forms.SendKeys]::SendWait($noteFile)
+            Start-Sleep -Milliseconds 300
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Seconds 3
+        }
     }
     $content = ''
     if (Test-Path $noteFile) { $content = (Get-Content $noteFile -Raw -ErrorAction SilentlyContinue) }
