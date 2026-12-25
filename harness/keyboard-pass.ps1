@@ -63,32 +63,39 @@ try {
         # place focus on the first control.
         $null = $shell.AppActivate($mock.Id)
         Start-Sleep -Seconds 1
-        # Tab until the input field has focus (tab order is fixed by the app).
-        $reached = $false; $trail = @()
-        for ($i = 0; $i -lt 8; $i++) {
+        # Tab until an Edit control has focus. Identification is by control
+        # type + name, not AutomationId: WinForms on this stack surfaces
+        # native window handles as AutomationIds (observed in the census),
+        # while names carry the semantics.
+        $reached = $false; $trail = @(); $inputEl = $null
+        for ($i = 0; $i -lt 10; $i++) {
             [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
             Start-Sleep -Milliseconds 400
             $f = Get-Focused
-            $trail += ("{0}/{1}" -f $f.automationId, $f.name)
-            if ($f.automationId -eq 'SimInput') { $reached = $true; break }
+            $trail += ("{0}:{1}" -f $f.controlType, $f.name)
+            if ($f.controlType -eq 'Edit') {
+                $reached = $true
+                try { $inputEl = $AE::FocusedElement } catch {}
+                break
+            }
         }
-        Add-Step 'mock-tab-to-input' 'TAB navigation to the input field' $reached ("focus trail: {0}" -f ($trail -join ' -> '))
+        Add-Step 'mock-tab-to-input' 'TAB navigation to the input field (Edit control)' $reached ("focus trail: {0}" -f ($trail -join ' -> '))
         if ($reached) {
             [System.Windows.Forms.SendKeys]::SendWait($marker)
             Start-Sleep -Milliseconds 400
-            $inputEl = Find-ByAutomationId -Root $win -Id 'SimInput'
             $val = ''
             try { $val = $inputEl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch {}
             Add-Step 'mock-type-marker' 'type marker text by keyboard' ($val -eq $marker) ("input value readback: '{0}'" -f $val)
             [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
             Start-Sleep -Milliseconds 400
             $f2 = Get-Focused
-            Add-Step 'mock-tab-to-open' 'TAB to the Open button' ($f2.automationId -eq 'LaunchButton') ("focused: {0}/{1}" -f $f2.automationId, $f2.name)
+            Add-Step 'mock-tab-to-open' 'TAB to the Open button' ($f2.controlType -eq 'Button' -and $f2.name -eq 'Open') ("focused: {0}:{1}" -f $f2.controlType, $f2.name)
             [System.Windows.Forms.SendKeys]::SendWait(' ')
             Start-Sleep -Milliseconds 600
-            $statusEl = Find-ByAutomationId -Root $win -Id 'StatusLabel'
+            $textCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+            $texts = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCond)
             $statusText = ''
-            if ($null -ne $statusEl) { $statusText = $statusEl.Current.Name }
+            foreach ($t in $texts) { if ($t.Current.Name -match '^Opened:') { $statusText = $t.Current.Name } }
             Add-Step 'mock-activate-open' 'SPACE activates Open; status readback' ($statusText -eq ("Opened: " + $marker)) ("status: '{0}'" -f $statusText)
         }
     }
@@ -119,7 +126,9 @@ try {
         $winEl = $walker.GetFirstChild($AE::RootElement)
         while ($null -ne $winEl) {
             try {
-                if ($winEl.Current.ProcessId -eq $np.Id -and $winEl.Current.ClassName -eq '#32770') { $dlg = $winEl; break }
+                # The modern save picker may be hosted by a different
+                # process than Notepad itself: match any top-level dialog.
+                if ($winEl.Current.ClassName -eq '#32770') { $dlg = $winEl; break }
             } catch {}
             $winEl = $walker.GetNextSibling($winEl)
         }
