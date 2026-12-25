@@ -35,8 +35,9 @@ function Send-Companion($obj) {
     return ($line | ConvertFrom-Json)
 }
 function Flatten($node, [int]$depth) {
+    if ($null -eq $node) { return @() }
     $out = @([ordered]@{ ref=$node.ref; name=$node.name; controlType=$node.controlType; automationId=$node.automationId; depth=$depth; patterns=@($node.patterns) })
-    foreach ($ch in @($node.children)) { $out += Flatten $ch ($depth+1) }
+    foreach ($ch in @($node.children)) { if ($null -ne $ch) { $out += Flatten $ch ($depth+1) } }
     return $out
 }
 $statusText = ''
@@ -44,6 +45,7 @@ try {
     $snap1 = Send-Companion @{ op='snapshot'; process='SimDesktop' }
     if ($null -eq $snap1) { throw 'no response from companion server (snapshot 1)' }
     Add-Action 'snapshot-1' ([bool]$snap1.ok) ("windows={0} elements={1} error={2}" -f @($snap1.windows).Count, $snap1.elementCount, $snap1.error) ([int]$snap1.latencyMs)
+    if (-not $snap1.ok) { throw ("companion snapshot failed: {0}" -f $snap1.error) }
     $flat = @()
     foreach ($w in @($snap1.windows)) { $flat += Flatten $w.tree 0 }
     ($flat | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $ResultsDir 'companion-census-simulated-desktop-guest.json') -Encoding UTF8
