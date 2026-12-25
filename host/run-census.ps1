@@ -56,7 +56,7 @@ function Invoke-Census {
     $status = if ($wins -gt 0 -and $elems -gt 0) { 'PASS' } else { 'FAIL' }
     Write-StepResult -Path (Join-Path $ResultsDir ("step-census-{0}.json" -f $Label)) `
         -Step ("uia census: {0}" -f $Label) -Status $status `
-        -Evidence ("{0} window(s), {1} element(s), {2} named, max depth {3}; see census-{0}.json" -f $wins, $elems, $named, $depth, $Label) `
+        -Evidence ("{0} window(s), {1} element(s), {2} named, max depth {3}; see census-{4}.json" -f $wins, $elems, $named, $depth, $Label) `
         -Data @{ artifact = ("census-{0}.json" -f $Label); session = Get-SessionFacts }
 }
 
