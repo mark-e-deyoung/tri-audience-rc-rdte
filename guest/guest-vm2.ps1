@@ -148,11 +148,44 @@ try {
         $fsi.VolumeName = 'RDTEPAYLOAD'
         $fsi.Root.AddTree($stage, $false)
         $resultImage = $fsi.CreateResultImage()
-        $stream = $resultImage.ImageStream
-        $fs = [System.IO.File]::Create($payloadIso)
-        $buffer = New-Object byte[] 65536
-        try { while (($read = $stream.Read($buffer)) -gt 0) { $fs.Write($buffer, 0, $read) } } finally { $fs.Close() }
-        if (Test-Path $payloadIso) { $isoMethod = 'IMAPI2 COM (MsftFileSystemImage)' }
+        # The result ImageStream is a raw COM IStream; PowerShell cannot
+        # call methods on __ComObject, so copy it out through a typed C#
+        # bridge (ComTypes.IStream).
+        if (-not ('StreamCopyBridge' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+public static class StreamCopyBridge
+{
+    public static long Copy(object comStream, string path)
+    {
+        var s = (System.Runtime.InteropServices.ComTypes.IStream)comStream;
+        long total = 0;
+        using (var fs = File.Create(path))
+        {
+            byte[] buffer = new byte[65536];
+            IntPtr pcbRead = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+            try
+            {
+                while (true)
+                {
+                    System.Runtime.InteropServices.Marshal.WriteInt32(pcbRead, 0);
+                    s.Read(buffer, buffer.Length, pcbRead);
+                    int got = System.Runtime.InteropServices.Marshal.ReadInt32(pcbRead);
+                    if (got <= 0) break;
+                    fs.Write(buffer, 0, got);
+                    total += got;
+                }
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(pcbRead); }
+        }
+        return total;
+    }
+}
+'@
+        }
+        [void][StreamCopyBridge]::Copy($resultImage.ImageStream, $payloadIso)
+        if (Test-Path $payloadIso) { $isoMethod = 'IMAPI2 COM (MsftFileSystemImage, typed stream bridge)' }
     }
     if (-not (Test-Path $payloadIso)) { throw 'payload ISO creation failed by both oscdimg and IMAPI2 routes' }
     $payloadIsoHash = (Get-FileHash $payloadIso -Algorithm SHA256).Hash
