@@ -50,11 +50,13 @@ try {
 
     $input = $flat | Where-Object { @($_.patterns) -contains 'Value' -and ($null -eq $_.name -or $_.name -eq '') } | Select-Object -First 1
     if ($null -eq $input) { $input = $flat | Where-Object { @($_.patterns) -contains 'Value' } | Select-Object -First 1 }
+    if ($null -eq $input) { $input = $flat | Where-Object { @($_.patterns) -contains 'LegacyIAccessible' -and ($null -eq $_.name -or $_.name -eq '') } | Select-Object -First 1 }
+    if ($null -eq $input) { $input = $flat | Where-Object { @($_.patterns) -contains 'LegacyIAccessible' } | Select-Object -First 1 }
     Add-Action 'locate-input' ($null -ne $input) ("ref={0} controlType={1} patterns={2}" -f $input.ref, $input.controlType, (@($input.patterns) -join ',')) 0
 
     if ($input) {
         $sv = Send-Companion @{ op='set-value'; ref=$input.ref; value=$marker }
-        Add-Action 'set-value' ($null -ne $sv -and [bool]$sv.ok) ("readback='{0}' error={1}" -f $sv.value, $sv.error) ([int]$sv.latencyMs)
+        Add-Action 'set-value' ($null -ne $sv -and [bool]$sv.ok) ("readback='{0}' via={1} error={2}" -f $sv.value, $sv.via, $sv.error) ([int]$sv.latencyMs)
     }
     $open = $flat | Where-Object { $_.name -eq 'Open' } | Select-Object -First 1
     Add-Action 'locate-open' ($null -ne $open) ("ref={0} controlType={1} patterns={2}" -f $open.ref, $open.controlType, (@($open.patterns) -join ',')) 0
