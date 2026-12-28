@@ -1,19 +1,22 @@
 param([switch]$Form,[string]$OutputPath)
 $ErrorActionPreference = 'Stop'
 if ($Form) {
-    Add-Type -AssemblyName System.Windows.Forms
-    $window = New-Object Windows.Forms.Form
-    $window.Text = 'Round trip'
-    $editor = New-Object Windows.Forms.TextBox
-    $editor.Name = 'editor'
-    $editor.Width = 240
-    $save = New-Object Windows.Forms.Button
-    $save.Name = 'save'
-    $save.Text = 'Save'
-    $save.Top = 40
+    Add-Type -AssemblyName PresentationFramework
+    $window = New-Object Windows.Window
+    $window.Title = 'Round trip'
+    $window.Width = 300
+    $window.Height = 150
+    $panel = New-Object Windows.Controls.StackPanel
+    $editor = New-Object Windows.Controls.TextBox
+    $save = New-Object Windows.Controls.Button
+    $save.Content = 'Save'
+    [Windows.Automation.AutomationProperties]::SetAutomationId($editor,'editor')
+    [Windows.Automation.AutomationProperties]::SetAutomationId($save,'save')
     $save.Add_Click({ [IO.File]::WriteAllText($OutputPath,$editor.Text) })
-    $window.Controls.AddRange(@($editor,$save))
-    [Windows.Forms.Application]::Run($window)
+    [void]$panel.Children.Add($editor)
+    [void]$panel.Children.Add($save)
+    $window.Content = $panel
+    [void]$window.ShowDialog()
     exit
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -33,9 +36,10 @@ try {
     for ($i=0; $i -lt 100; $i++) {
         $child.Refresh()
         if ($child.HasExited) {throw 'Form exited early'}
-        if ($child.MainWindowHandle -ne [IntPtr]::Zero) {break}
+        if ($child.MainWindowTitle -eq "Round trip") {break}
         Start-Sleep -Milliseconds 100
     }
+    if ($i -eq 100) {throw "Window not ready"}
     $root = [Windows.Automation.AutomationElement]::FromHandle($child.MainWindowHandle)
     if ($root.Current.ProcessId -ne $child.Id) {throw 'Wrong window owner'}
     $report.stage = 'selectors'
