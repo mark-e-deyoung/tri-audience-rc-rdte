@@ -1,0 +1,234 @@
+name: Windows semantic round trip
+on:
+  push:
+    branches: ['rdte/desktop-roundtrip-20261228']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require complete synthetic profile
+        shell: powershell
+        run: |
+          if ((Get-Content -Raw harness/profile.json).Trim() -cne '{"profile":"disposable-windows-v1","cases":["semantic-save","stop-before-resume","tree-drain","denial-counters"]}') { throw 'Profile mismatch' }
+      - name: Verify owned form, saved effect and stop
+        shell: powershell
+        run: ./harness/roundtrip.ps1
+      - name: Check suspended stop and live tree drain
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'LifecycleProbe.exe'
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /target:winexe "/out:$env:RUNNER_TEMP\FormWorker.exe" "$PWD\harness\LifecycleProbe.cs"
+          if ($LASTEXITCODE) {throw 'Worker compile failed'}
+          & $compiler /nologo /target:exe "/out:$exe" "$PWD\harness\LifecycleProbe.cs"
+          if ($LASTEXITCODE) {throw 'Probe compile failed'}
+          $lines = & $exe
+          $lines
+          if ($LASTEXITCODE -ne 0 -or $lines[-1] -ne 'OWNED_JOB_OK beforeResume=3 activeTree=3 invalidRejected=6 atomic=true') {throw 'Job evidence incomplete'}
+          $lines | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      - name: Check diagnostic isolation and concurrent delivery
+        if: always()
+        shell: powershell
+        run: python harness/test_diagnostic_meter.py -v
+      - name: Native process containment
+        shell: powershell
+        working-directory: harness/jobguard
+        run: |
+          $env:GUARD_FIXTURE = "$env:RUNNER_TEMP\FormWorker.exe"
+          $env:GO111MODULE = 'off'
+          go version
+          go vet -tags qualification .
+          if ($LASTEXITCODE) {throw 'vet failed'}
+          go test -tags qualification -v -count=4 -timeout=90s .
+          if ($LASTEXITCODE) {throw 'native containment failed'}
+          go test -tags qualification -race -v -count=1 -timeout=90s .
+          if ($LASTEXITCODE) {throw 'race containment failed'}
+  authority:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the authorization core and issuer-driven cancellation
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GOPROXY = 'off'
+          $env:GOTOOLCHAIN = 'local'
+          $env:GUARD_FIXTURE = "$env:RUNNER_TEMP\FormWorker.exe"
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /target:winexe "/out:$env:GUARD_FIXTURE" "$PWD\..\LifecycleProbe.cs"
+          if ($LASTEXITCODE) {throw 'Fixture compilation failed'}
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+          go vet -tags qualification .
+          if ($LASTEXITCODE) {throw 'vet failed'}
+          go test -tags qualification -race -v -count=2 -timeout=120s . | Tee-Object -Variable lines
+          if ($LASTEXITCODE) {throw 'Authority checks failed'}
+          $list = go test -tags qualification -list '^Test' .
+          if ($LASTEXITCODE) {throw 'Test enumeration failed'}
+          $expected = @($list -cmatch '^Test[A-Z0-9_]\w*$')
+          if ($expected.Count -lt 33) {throw 'Missing test cases'}
+          foreach ($case in $expected) {
+            if (@($lines -cmatch "^--- PASS: $case ").Count -ne 2) {throw "Missing or skipped $case"}
+          }
+          "Verified $($expected.Count) authorization tests twice with race detection" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+  observer:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble isolated observer test
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+      - name: Observe the authorized form using the pinned public release
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'observer.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'observer'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SemperSupra/WinInspect/releases/download/v0.4.4/WinInspectPortable-v0.4.4.zip' -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '6ac0a65f774ffe69672f1c459254931ebfddb1e52c9fbec14b5db1348ccaad04') {throw 'Public asset digest mismatch'}
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          $daemon = @(Get-ChildItem $folder -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {Get-ChildItem $folder -Recurse -File -Filter *.exe | Select-Object Name; throw 'Missing unique observer'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          $env:GOPROXY = 'off'
+          go test -tags qualification,observer -race -v -count=1 -timeout=90s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or !($lines -match '^--- PASS: TestAuthorizedDesktopObservation ')) {throw 'Observation not proven'}
+  projected_observer:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble isolated observer test
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/WinInspect
+          ref: 5d00392336636e372a1b47c34bff9dffe5ecc12a
+          path: public-observer
+          persist-credentials: false
+      - name: Verify the independent public source projection
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          ./scripts/Test-ProjectedSource.ps1
+          if ($LASTEXITCODE) {throw 'Projection verification failed'}
+      - name: Compile the unchanged public observer for comparison
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          cmake -S source -B build -DWININSPECT_BUILD_TESTS=OFF -DWININSPECT_USE_OPENSSL=OFF
+          if ($LASTEXITCODE) {throw 'Configuration failed'}
+          cmake --build build --config Release --target wininspectd --parallel 3
+          if ($LASTEXITCODE) {throw 'Observer build failed'}
+      - name: Inspect the owned application under the same authorization checks
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $daemon = @(Get-ChildItem "$env:GITHUB_WORKSPACE\public-observer\build" -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Missing unique observer'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          (Get-FileHash $env:OBSERVER_FIXTURE).Hash
+          $env:GOPROXY = 'off'
+          go test -tags qualification,observer -race -v -count=1 -timeout=90s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or !($lines -match '^--- PASS: TestAuthorizedDesktopObservation ')) {throw 'Projected observer not proven'}
+  donor_experiment:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble isolated observer test
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/WinInspect
+          ref: 5d00392336636e372a1b47c34bff9dffe5ecc12a
+          path: public-observer
+          persist-credentials: false
+      - name: Verify the independent public source projection
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          ./scripts/Test-ProjectedSource.ps1
+          if ($LASTEXITCODE) {throw 'Projection verification failed'}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/WinInspect
+          fetch-depth: 2
+          ref: c58f5436ad7a1efb0571cf3eec21948ca82b7a1e
+          path: donor
+          persist-credentials: false
+      - name: Stage a disposable comparison outside the verified projection
+        shell: pwsh
+        run: |
+          $path = 'source/core/src/core.cpp'
+          $blob = git -C donor rev-parse "HEAD:$path"
+          if ($LASTEXITCODE -or $blob -ne 'e4248eabeec4b2b7a4778a77c19f598ce8540cd6') {throw 'Unexpected public donor'}
+          $base = git -C public-observer rev-parse HEAD:source
+          $parent = git -C donor rev-parse HEAD~1:source 2>$null
+          if ($LASTEXITCODE -or !$base -or $base -ne $parent) {throw 'Source ancestry mismatch'}
+          $changes = @(git -C donor diff --name-only HEAD~1 HEAD)
+          if ($LASTEXITCODE -or $changes.Count -ne 1 -or $changes[0] -ne $path) {throw 'Unexpected scope'}
+          Copy-Item -Recurse public-observer/source "$env:RUNNER_TEMP\comparison"
+          Copy-Item "donor/$path" "$env:RUNNER_TEMP\comparison\core\src\core.cpp" -Force
+          "Disposable experiment only. Source tree $base and donor blob $blob" >> $env:GITHUB_STEP_SUMMARY
+      - name: Compile public experiment without changing or repackaging the projection
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          cmake -S "$env:RUNNER_TEMP\comparison" -B build -DWININSPECT_BUILD_TESTS=OFF -DWININSPECT_USE_OPENSSL=OFF
+          if ($LASTEXITCODE) {throw 'Configuration failed'}
+          cmake --build build --config Release --target wininspectd --parallel 3
+          if ($LASTEXITCODE) {throw 'Observer build failed'}
+      - name: Inspect the owned application under the same authorization checks
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $daemon = @(Get-ChildItem "$env:GITHUB_WORKSPACE\public-observer\build" -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Missing unique observer'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          (Get-FileHash $env:OBSERVER_FIXTURE).Hash
+          $env:GOPROXY = 'off'
+          go test -tags qualification,observer -race -v -count=2 -timeout=120s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestAuthorizedDesktopObservation ').Count -ne 2) {throw 'Donor comparison not proven'}
