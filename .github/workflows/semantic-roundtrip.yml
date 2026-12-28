@@ -27,9 +27,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:RUNNER_TEMP 'LifecycleProbe.exe'
           $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $compiler /nologo /target:winexe "/out:$env:RUNNER_TEMP\FormWorker.exe" ./harness/LifecycleProbe.cs
+          & $compiler /nologo /target:winexe "/out:$env:RUNNER_TEMP\FormWorker.exe" "$PWD\harness\LifecycleProbe.cs"
           if ($LASTEXITCODE) {throw 'Worker compile failed'}
-          & $compiler /nologo /target:exe "/out:$exe" ./harness/LifecycleProbe.cs
+          & $compiler /nologo /target:exe "/out:$exe" "$PWD\harness\LifecycleProbe.cs"
           if ($LASTEXITCODE) {throw 'Probe compile failed'}
           $lines = & $exe
           $lines

@@ -97,6 +97,13 @@ public static class LifecycleProbe {
                 for(int i=0;i<200 && !File.Exists(Path.Combine(dir,"armed"));i++) Thread.Sleep(20);
                 Check(File.Exists(Path.Combine(dir,"armed")),"armed");
                 int active=Count(job,buf);
+                if(active!=2 && QueryInformationJobObject(job,3,buf,144,IntPtr.Zero)) {
+                    for(int i=0;i<Math.Min(16,Marshal.ReadInt32(buf,4));i++) {
+                        using(var member=Process.GetProcessById((int)Marshal.ReadInt64(buf,8+8*i))) {
+                            Console.WriteLine("job member="+member.ProcessName);
+                        }
+                    }
+                }
                 Check(active==2,"active tree count="+active);
             }
             Stopwatch sw=Stopwatch.StartNew();
