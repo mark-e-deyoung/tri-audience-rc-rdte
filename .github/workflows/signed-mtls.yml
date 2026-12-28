@@ -15,6 +15,10 @@ jobs:
             run: 52261947592
             artifact: wininspect-public-projection-52261947592-1
             sha: 5de12c36370d04c7fa763b7b91ed1e77ce1edd124e342959a49cbedc8596c7b7
+          - test: TestSignedMTLSPilot
+            run: 52262152825
+            artifact: public-smoke-pe
+            sha: 4419839b92405e1772324ef03a0ed8cbc41055b64183532586072b6392b7ef45
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
