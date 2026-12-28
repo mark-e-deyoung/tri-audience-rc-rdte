@@ -48,7 +48,7 @@ public static class LifecycleProbe {
         string exe=Process.GetCurrentProcess().MainModule.FileName;
         if(args.Length==2 && args[0]=="worker") {
             File.WriteAllText(Path.Combine(args[1],"started"),"started");
-            using(Process leaf=Process.Start(exe,"leaf "+Quote(args[1]))) {
+            using(Process leaf=Process.Start(new ProcessStartInfo(exe,"leaf "+Quote(args[1])) { UseShellExecute=false, CreateNoWindow=true })) {
                 File.WriteAllText(Path.Combine(args[1],"pid"),leaf.Id.ToString());
                 leaf.WaitForExit(10000);
             }
@@ -77,7 +77,7 @@ public static class LifecycleProbe {
             Startup si=new Startup();
             si.size=Marshal.SizeOf(si);
             string exe=Process.GetCurrentProcess().MainModule.FileName;
-            Check(CreateProcess(exe,new StringBuilder(Quote(exe)+" worker "+Quote(dir)),IntPtr.Zero,IntPtr.Zero,false,4,IntPtr.Zero,dir,ref si,out pi),"create suspended");
+            Check(CreateProcess(exe,new StringBuilder(Quote(exe)+" worker "+Quote(dir)),IntPtr.Zero,IntPtr.Zero,false,0x08000004,IntPtr.Zero,dir,ref si,out pi),"create suspended");
             assigned=AssignProcessToJobObject(job,pi.process);
             Check(assigned,"assign");
             Member(pi.process,job);
@@ -93,7 +93,8 @@ public static class LifecycleProbe {
                 Check(pid>0,"descendant readiness");
                 leaf=Process.GetProcessById(pid);
                 Member(leaf.Handle,job);
-                Check(Count(job,buf)==2,"active tree");
+                int active=Count(job,buf);
+                Check(active==2,"active tree count="+active);
             }
             Stopwatch sw=Stopwatch.StartNew();
             Check(TerminateJobObject(job,1),"stop");

@@ -27,3 +27,7 @@ jobs:
           $lines
           if ($LASTEXITCODE -ne 0 -or $lines[-1] -ne 'OWNED_JOB_OK beforeResume=3 activeTree=3') {throw 'Job evidence incomplete'}
           $lines | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      - name: Check diagnostic isolation and concurrent delivery
+        if: always()
+        shell: powershell
+        run: python harness/test_diagnostic_meter.py -v
