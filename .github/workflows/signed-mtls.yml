@@ -1,0 +1,47 @@
+name: Signed observer profiles
+on:
+  push:
+    branches: ['qualification/signed-mtls-20261228']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - test: TestSignedLocalPilot
+            run: 52261947592
+            artifact: wininspect-public-projection-52261947592-1
+            sha: 5de12c36370d04c7fa763b7b91ed1e77ce1edd124e342959a49cbedc8596c7b7
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: SemperSupra/WinInspect
+          run-id: ${{ matrix.run }}
+          name: ${{ matrix.artifact }}
+          path: stage
+      - name: Require pinned executable and two complete signed round trips
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $daemon = @(Get-ChildItem ../../stage -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Expected one daemon'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -ne '${{ matrix.sha }}') {throw 'Unexpected daemon'}
+          $env:GOPROXY = 'off'
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^${{ matrix.test }}$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: ${{ matrix.test }} ').Count -ne 2) {throw 'Profile unproven'}
+          'PASS ${{ matrix.test }} twice with ${{ matrix.sha }}' >> $env:GITHUB_STEP_SUMMARY
