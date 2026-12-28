@@ -13,6 +13,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Require complete synthetic profile
+        shell: powershell
+        run: |
+          if ((Get-Content -Raw harness/profile.json).Trim() -cne '{"profile":"disposable-windows-v1","cases":["semantic-save","stop-before-resume","tree-drain","denial-counters"]}') { throw 'Profile mismatch' }
       - name: Verify owned form, saved effect and stop
         shell: powershell
         run: ./harness/roundtrip.ps1
@@ -22,7 +26,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:RUNNER_TEMP 'LifecycleProbe.exe'
-          Add-Type -Path ./harness/LifecycleProbe.cs -OutputAssembly $exe -OutputType ConsoleApplication
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /target:winexe "/out:$env:RUNNER_TEMP\FormWorker.exe" ./harness/LifecycleProbe.cs
+          if ($LASTEXITCODE) {throw 'Worker compile failed'}
+          & $compiler /nologo /target:exe "/out:$exe" ./harness/LifecycleProbe.cs
+          if ($LASTEXITCODE) {throw 'Probe compile failed'}
           $lines = & $exe
           $lines
           if ($LASTEXITCODE -ne 0 -or $lines[-1] -ne 'OWNED_JOB_OK beforeResume=3 activeTree=3') {throw 'Job evidence incomplete'}

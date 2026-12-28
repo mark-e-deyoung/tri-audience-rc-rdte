@@ -41,7 +41,8 @@ public static class LifecycleProbe {
     static string Quote(string s) {return "\""+s+"\"";}
     public static int Main(string[] args) {
         if(args.Length==2 && args[0]=="leaf") {
-            Thread.Sleep(8000);
+            File.WriteAllText(Path.Combine(args[1],"armed"),"armed");
+            Thread.Sleep(1000);
             File.WriteAllText(Path.Combine(args[1],"late"),"late");
             return 0;
         }
@@ -76,7 +77,7 @@ public static class LifecycleProbe {
             Check(SetInformationJobObject(job,9,buf,144),"kill on close");
             Startup si=new Startup();
             si.size=Marshal.SizeOf(si);
-            string exe=Process.GetCurrentProcess().MainModule.FileName;
+            string exe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FormWorker.exe");
             Check(CreateProcess(exe,new StringBuilder(Quote(exe)+" worker "+Quote(dir)),IntPtr.Zero,IntPtr.Zero,false,0x08000004,IntPtr.Zero,dir,ref si,out pi),"create suspended");
             assigned=AssignProcessToJobObject(job,pi.process);
             Check(assigned,"assign");
@@ -93,6 +94,8 @@ public static class LifecycleProbe {
                 Check(pid>0,"descendant readiness");
                 leaf=Process.GetProcessById(pid);
                 Member(leaf.Handle,job);
+                for(int i=0;i<200 && !File.Exists(Path.Combine(dir,"armed"));i++) Thread.Sleep(20);
+                Check(File.Exists(Path.Combine(dir,"armed")),"armed");
                 int active=Count(job,buf);
                 Check(active==2,"active tree count="+active);
             }
@@ -102,7 +105,7 @@ public static class LifecycleProbe {
             if(run) Check(WaitForSingleObject(leaf.Handle,3000)==0,"leaf exit");
             while(Count(job,buf)!=0 && sw.ElapsedMilliseconds<3000) Thread.Sleep(10);
             Check(Count(job,buf)==0 && sw.ElapsedMilliseconds<3000,"drain deadline");
-            Thread.Sleep(150);
+            Thread.Sleep(run ? 1200 : 150);
             Check(File.Exists(Path.Combine(dir,"started"))==run && !File.Exists(Path.Combine(dir,"late")),"effect");
             Console.WriteLine("mode={0} active=0 stopMsWithObservation={1}",run?"tree":"beforeResume",sw.ElapsedMilliseconds);
         } finally {
