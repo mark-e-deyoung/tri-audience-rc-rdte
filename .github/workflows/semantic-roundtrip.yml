@@ -164,3 +164,71 @@ jobs:
           $env:GOPROXY = 'off'
           go test -tags qualification,observer -race -v -count=1 -timeout=90s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
           if ($LASTEXITCODE -or !($lines -match '^--- PASS: TestAuthorizedDesktopObservation ')) {throw 'Projected observer not proven'}
+  donor_experiment:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble isolated observer test
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/WinInspect
+          ref: 5d00392336636e372a1b47c34bff9dffe5ecc12a
+          path: public-observer
+          persist-credentials: false
+      - name: Verify the independent public source projection
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          ./scripts/Test-ProjectedSource.ps1
+          if ($LASTEXITCODE) {throw 'Projection verification failed'}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/WinInspect
+          fetch-depth: 2
+          ref: c58f5436ad7a1efb0571cf3eec21948ca82b7a1e
+          path: donor
+          persist-credentials: false
+      - name: Stage a disposable comparison outside the verified projection
+        shell: pwsh
+        run: |
+          $path = 'source/core/src/core.cpp'
+          $blob = git -C donor rev-parse "HEAD:$path"
+          if ($LASTEXITCODE -or $blob -ne 'e4248eabeec4b2b7a4778a77c19f598ce8540cd6') {throw 'Unexpected public donor'}
+          $base = git -C public-observer rev-parse HEAD:source
+          $parent = git -C donor rev-parse HEAD~1:source 2>$null
+          if ($LASTEXITCODE -or !$base -or $base -ne $parent) {throw 'Source ancestry mismatch'}
+          $changes = @(git -C donor diff --name-only HEAD~1 HEAD)
+          if ($LASTEXITCODE -or $changes.Count -ne 1 -or $changes[0] -ne $path) {throw 'Unexpected scope'}
+          Copy-Item -Recurse public-observer/source "$env:RUNNER_TEMP\comparison"
+          Copy-Item "donor/$path" "$env:RUNNER_TEMP\comparison\core\src\core.cpp" -Force
+          "Disposable experiment only. Source tree $base and donor blob $blob" >> $env:GITHUB_STEP_SUMMARY
+      - name: Compile public experiment without changing or repackaging the projection
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          cmake -S "$env:RUNNER_TEMP\comparison" -B build -DWININSPECT_BUILD_TESTS=OFF -DWININSPECT_USE_OPENSSL=OFF
+          if ($LASTEXITCODE) {throw 'Configuration failed'}
+          cmake --build build --config Release --target wininspectd --parallel 3
+          if ($LASTEXITCODE) {throw 'Observer build failed'}
+      - name: Inspect the owned application under the same authorization checks
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $daemon = @(Get-ChildItem "$env:GITHUB_WORKSPACE\public-observer\build" -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Missing unique observer'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          (Get-FileHash $env:OBSERVER_FIXTURE).Hash
+          $env:GOPROXY = 'off'
+          go test -tags qualification,observer -race -v -count=2 -timeout=120s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestAuthorizedDesktopObservation ').Count -ne 2) {throw 'Donor comparison not proven'}
