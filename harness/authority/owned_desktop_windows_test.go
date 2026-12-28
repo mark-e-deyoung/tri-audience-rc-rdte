@@ -69,9 +69,16 @@ func checkSelectors(t *testing.T, hwnd uintptr) {
  payload,_:=json.Marshal(map[string]any{"method":"ui.inspect","id":"owned-form","params":map[string]string{"hwnd":fmt.Sprintf("0x%X",hwnd),"protocol_version":"0.3.0"}})
  if err:=binary.Write(c,binary.BigEndian,uint32(len(payload)));err!=nil {t.Fatal(err)}
  if n,err:=c.Write(payload);err!=nil || n!=len(payload) {t.Fatal("request incomplete")}
- var msg struct{ ID string; OK bool; Result []struct{ AutomationID string `json:"automation_id"` } }
+ var msg struct{ ID string; OK bool; Error struct{Code,Message string}; Result []struct{ AutomationID string `json:"automation_id"` } }
  if err:=frame(c,&msg);err!=nil {t.Fatal("observer response",err)}
  t.Logf("response ok=%t correlated=%t empty_id=%t element_count=%d",msg.OK,msg.ID=="owned-form",msg.ID=="",len(msg.Result))
+ if !msg.OK {
+  reason:="unclassified"
+  switch msg.Error.Code {
+  case "E_ACCESS_DENIED","E_PROTOCOL_VERSION","E_UNAUTHORIZED","E_BAD_REQUEST","E_BAD_METHOD","E_TOO_MANY_SESSIONS": reason=msg.Error.Code
+  }
+  t.Fatalf("observer refusal=%s requires_uia=%t",reason,msg.Error.Message=="method requires capability: uia")
+ }
  counts:=map[string]int{}
  for _,v:=range msg.Result { counts[v.AutomationID]++ }
  if counts["editor"]!=1 || counts["save"]!=1 {t.Fatalf("selector evidence incomplete, elements=%d editor=%d save=%d",len(msg.Result),counts["editor"],counts["save"])}
