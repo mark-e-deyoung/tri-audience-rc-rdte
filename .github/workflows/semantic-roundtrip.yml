@@ -1,0 +1,18 @@
+name: Windows semantic round trip
+on:
+  push:
+    branches: ['rdte/desktop-roundtrip-20261228']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify owned form, saved effect and stop
+        shell: powershell
+        run: ./harness/roundtrip.ps1
