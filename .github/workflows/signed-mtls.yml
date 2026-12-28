@@ -10,15 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - test: TestSignedLocalPilot
-            run: 52261947592
-            artifact: wininspect-public-projection-52261947592-1
-            sha: 5de12c36370d04c7fa763b7b91ed1e77ce1edd124e342959a49cbedc8596c7b7
-          - test: TestSignedMTLSPilot
-            run: 52262152825
-            artifact: public-smoke-pe
-            sha: 4419839b92405e1772324ef03a0ed8cbc41055b64183532586072b6392b7ef45
+        test: [TestSignedLocalPilot, TestSignedMTLSPilot]
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
@@ -29,8 +21,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: SemperSupra/WinInspect
-          run-id: ${{ matrix.run }}
-          name: ${{ matrix.artifact }}
+          run-id: 52262152825
+          name: public-smoke-pe
           path: stage
       - name: Require pinned executable and two complete signed round trips
         shell: powershell
@@ -40,7 +32,7 @@ jobs:
           $daemon = @(Get-ChildItem ../../stage -File -Recurse -Filter wininspectd.exe)
           if ($daemon.Count -ne 1) {throw 'Expected one daemon'}
           $env:OBSERVER_FIXTURE = $daemon[0].FullName
-          if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -ne '${{ matrix.sha }}') {throw 'Unexpected daemon'}
+          if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -ne '4419839b92405e1772324ef03a0ed8cbc41055b64183532586072b6392b7ef45') {throw 'Unexpected daemon'}
           $env:GOPROXY = 'off'
           New-Item -ItemType Directory -Path internal/jobguard | Out-Null
           Copy-Item ../jobguard/worker_windows.go internal/jobguard/
@@ -48,4 +40,4 @@ jobs:
           @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
           go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^${{ matrix.test }}$' . | Tee-Object -Variable lines
           if ($LASTEXITCODE -or @($lines -match '^--- PASS: ${{ matrix.test }} ').Count -ne 2) {throw 'Profile unproven'}
-          'PASS ${{ matrix.test }} twice with ${{ matrix.sha }}' >> $env:GITHUB_STEP_SUMMARY
+          'PASS ${{ matrix.test }} twice with 4419839b92405e1772324ef03a0ed8cbc41055b64183532586072b6392b7ef45' >> $env:GITHUB_STEP_SUMMARY
