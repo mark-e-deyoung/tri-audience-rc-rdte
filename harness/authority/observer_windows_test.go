@@ -105,7 +105,11 @@ func TestAuthorizedDesktopObservation(t *testing.T) {
  if e=a.admitSuspended("fixture",Automation,l,ticket,w);e!=nil {t.Fatal(e)}
  defer a.StopNow()
  folder:=marker(t,receipt)
- if !strings.EqualFold(filepath.Dir(folder),dir) {t.Fatal("foreign directory")}
+ expected,err:=os.Stat(dir)
+ actual,parentErr:=os.Stat(filepath.Dir(folder))
+ if err!=nil || parentErr!=nil || !os.SameFile(expected,actual) {t.Fatal("foreign directory identity")}
+ info,statErr:=os.Lstat(folder)
+ if statErr!=nil || !info.IsDir() || info.Mode()&os.ModeSymlink!=0 {t.Fatal("invalid fixture directory")}
  pid,e:=strconv.ParseUint(marker(t,filepath.Join(folder,"ready")),10,32)
  if e!=nil || pid==0 {t.Fatal("bad form pid")}
  process,e:=syscall.OpenProcess(0x101000,false,uint32(pid))
