@@ -121,11 +121,35 @@ func (w *Worker) Stop() error {
     return w.stopLocked()
 }
 
+// Kernel job accounting can reach zero before a descendant handle signals.
+// Hold independent process handles across termination. Unknown ownership or
+// an oversized tree prevents a positive drain receipt but never skips STOP.
+func (w *Worker) pinMembers() ([]syscall.Handle,error) {
+    var ids [129]uint64
+    ok,_,e := queryJob.Call(uintptr(w.job),3,uintptr(unsafe.Pointer(&ids)),unsafe.Sizeof(ids),0)
+    if ok==0 { return nil,fmt.Errorf("job members: %w",e) }
+    count:=int(ids[0]>>32)
+    if count>128 || count!=int(uint32(ids[0])) { return nil,errors.New("incomplete job members") }
+    var handles []syscall.Handle
+    for _,pid:=range ids[1:count+1] {
+        if pid==0 || pid>0xffffffff {return handles,errors.New("invalid job member")}
+        if uint32(pid)==w.pi.ProcessId { continue }
+        h,err:=syscall.OpenProcess(0x101000,false,uint32(pid))
+        if err!=nil { return handles,fmt.Errorf("pin member: %w",err) }
+        handles=append(handles,h)
+        var member uint32
+        ok,_,_:=inJob.Call(uintptr(h),uintptr(w.job),uintptr(unsafe.Pointer(&member)))
+        if ok==0 || member!=1 { return handles,errors.New("member identity changed") }
+    }
+    return handles,nil
+}
+
 func (w *Worker) stopLocked() error {
     if w.closed { return w.outcome }
     w.closed = true
     if w.job == 0 { w.outcome = errors.New("uninitialized worker"); return w.outcome }
     end := time.Now().Add(3*time.Second)
+    handles,pinErr:=w.pinMembers()
     ok,_,e := terminate.Call(uintptr(w.job),1)
     if ok == 0 { w.outcome = fmt.Errorf("terminate: %w",e) }
     for w.outcome == nil {
@@ -133,9 +157,18 @@ func (w *Worker) stopLocked() error {
         state,waitErr := syscall.WaitForSingleObject(w.pi.Process,0)
         if err != nil || waitErr != nil { w.outcome = errors.Join(err,waitErr); break }
         if !time.Now().Before(end) { w.outcome = errors.New("drain unknown"); break }
-        if n == 0 && state == syscall.WAIT_OBJECT_0 { break }
+        if n == 0 && state == syscall.WAIT_OBJECT_0 {
+            drained:=true
+            for _,h:=range handles {
+                signal,err:=syscall.WaitForSingleObject(h,0)
+                if err!=nil { w.outcome=err; break }
+                if signal!=syscall.WAIT_OBJECT_0 {drained=false}
+            }
+            if drained {break}
+        }
         time.Sleep(5*time.Millisecond)
     }
-    w.outcome = errors.Join(w.outcome,syscall.CloseHandle(w.job),syscall.CloseHandle(w.pi.Thread),syscall.CloseHandle(w.pi.Process))
+    for _,h:=range handles {w.outcome=errors.Join(w.outcome,syscall.CloseHandle(h))}
+    w.outcome = errors.Join(w.outcome,pinErr,syscall.CloseHandle(w.job),syscall.CloseHandle(w.pi.Thread),syscall.CloseHandle(w.pi.Process))
     return w.outcome
 }

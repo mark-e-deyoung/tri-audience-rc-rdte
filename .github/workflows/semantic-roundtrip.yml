@@ -48,7 +48,7 @@ jobs:
           go version
           go vet -tags qualification .
           if ($LASTEXITCODE) {throw 'vet failed'}
-          go test -tags qualification -v -count=2 -timeout=90s .
+          go test -tags qualification -v -count=4 -timeout=90s .
           if ($LASTEXITCODE) {throw 'native containment failed'}
           go test -tags qualification -race -v -count=1 -timeout=90s .
           if ($LASTEXITCODE) {throw 'race containment failed'}
