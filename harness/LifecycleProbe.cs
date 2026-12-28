@@ -11,14 +11,37 @@ public static class LifecycleProbe {
         public IntPtr reserved, desktop, title;
         public int x,y,w,h,cols,rows,fill,flags;
         public short show, bytes;
-        public IntPtr data, input, output, error;
+        public IntPtr data, input, output, error, attrs;
     }
     [StructLayout(LayoutKind.Sequential)]
     struct ProcessInfo {public IntPtr process, thread; public int pid,tid;}
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern bool CreateProcess(string app,StringBuilder cmd,IntPtr p,IntPtr t,bool inherit,uint flags,IntPtr env,string cwd,ref Startup si,out ProcessInfo pi);
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr attr,string name);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool InitializeProcThreadAttributeList(IntPtr list,int count,int flags,ref IntPtr size);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list,int flags,IntPtr key,IntPtr value,IntPtr length,IntPtr old,IntPtr size);
+    [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
+    static bool Launch(IntPtr job,string exe,string dir,out ProcessInfo pi) {
+        Startup si=new Startup();
+        si.size=Marshal.SizeOf(si);
+        IntPtr size=IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero,1,0,ref size);
+        Check(size.ToInt64()>0,"attribute size");
+        si.attrs=Marshal.AllocHGlobal(size);
+        IntPtr value=Marshal.AllocHGlobal(IntPtr.Size);
+        bool ready=false;
+        try {
+            ready=InitializeProcThreadAttributeList(si.attrs,1,0,ref size);
+            Check(ready,"attribute init");
+            Marshal.WriteIntPtr(value,job);
+            Check(UpdateProcThreadAttribute(si.attrs,0,new IntPtr(0x2000D),value,new IntPtr(IntPtr.Size),IntPtr.Zero,IntPtr.Zero),"job list");
+            return CreateProcess(exe,new StringBuilder(Quote(exe)+" worker "+Quote(dir)),IntPtr.Zero,IntPtr.Zero,false,0x08080004,IntPtr.Zero,dir,ref si,out pi);
+        } finally {
+            if(ready) DeleteProcThreadAttributeList(si.attrs);
+            Marshal.FreeHGlobal(value);
+            Marshal.FreeHGlobal(si.attrs);
+        }
+    }
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool IsProcessInJob(IntPtr process,IntPtr job,out bool member);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int kind,IntPtr buffer,int size,IntPtr returned);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job,int kind,IntPtr buffer,int size);
@@ -60,7 +83,7 @@ public static class LifecycleProbe {
             Exercise(false);
             Exercise(true);
         }
-        Console.WriteLine("OWNED_JOB_OK beforeResume=3 activeTree=3");
+        Console.WriteLine("OWNED_JOB_OK beforeResume=3 activeTree=3 invalidRejected=6 atomic=true");
         return 0;
     }
     static void Exercise(bool run) {
@@ -75,12 +98,11 @@ public static class LifecycleProbe {
             Marshal.Copy(new byte[144],0,buf,144);
             Marshal.WriteInt32(buf,16,0x2000);
             Check(SetInformationJobObject(job,9,buf,144),"kill on close");
-            Startup si=new Startup();
-            si.size=Marshal.SizeOf(si);
             string exe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FormWorker.exe");
-            Check(CreateProcess(exe,new StringBuilder(Quote(exe)+" worker "+Quote(dir)),IntPtr.Zero,IntPtr.Zero,false,0x08000004,IntPtr.Zero,dir,ref si,out pi),"create suspended");
-            assigned=AssignProcessToJobObject(job,pi.process);
-            Check(assigned,"assign");
+            Check(!Launch(new IntPtr(0x12345678),exe,dir,out pi),"invalid job admitted");
+            Check(pi.process==IntPtr.Zero && Directory.GetFiles(dir).Length==0,"invalid job residue");
+            Check(Launch(job,exe,dir,out pi),"atomic suspended launch");
+            assigned=true;
             Member(pi.process,job);
             Check(Count(job,buf)==1 && Directory.GetFiles(dir).Length==0,"barrier");
             if(run) {
