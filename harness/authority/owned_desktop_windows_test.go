@@ -95,10 +95,10 @@ func localDesktop(t *testing.T, session uint32) desktop {
  if e!=nil {t.Fatal(e)}
  if e=syscall.OpenProcessToken(current,syscall.TOKEN_QUERY,&tok); e!=nil {t.Fatal(e)}
  defer tok.Close()
- var stats [128]byte
+ var stats [16]uint64
  var size uint32
- if e=syscall.GetTokenInformation(tok,10,&stats[0],uint32(len(stats)),&size);e!=nil || size<16 {t.Fatal("missing logon statistics")}
- auth:=binary.LittleEndian.Uint64(stats[8:16])
+ if e=syscall.GetTokenInformation(tok,syscall.TokenStatistics,(*byte)(unsafe.Pointer(&stats)),uint32(unsafe.Sizeof(stats)),&size);e!=nil || size<16 {t.Fatalf("missing logon statistics size=%d error=%v",size,e)}
+ auth:=stats[1]
  if auth==0 {t.Fatal("missing logon identity")}
  ui:=syscall.NewLazyDLL("user32.dll")
  handle,_,_:=ui.NewProc("OpenInputDesktop").Call(0,0,1)
