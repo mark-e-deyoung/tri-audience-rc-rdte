@@ -39,3 +39,16 @@ jobs:
         if: always()
         shell: powershell
         run: python harness/test_diagnostic_meter.py -v
+      - name: Native process containment
+        shell: powershell
+        working-directory: harness/jobguard
+        run: |
+          $env:GUARD_FIXTURE = "$env:RUNNER_TEMP\FormWorker.exe"
+          $env:GO111MODULE = 'off'
+          go version
+          go vet .
+          if ($LASTEXITCODE) {throw 'vet failed'}
+          go test -v -count=2 -timeout=90s .
+          if ($LASTEXITCODE) {throw 'native containment failed'}
+          go test -race -v -count=1 -timeout=90s .
+          if ($LASTEXITCODE) {throw 'race containment failed'}
