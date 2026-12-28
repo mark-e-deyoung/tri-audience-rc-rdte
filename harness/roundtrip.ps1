@@ -1,4 +1,4 @@
-param([switch]$Form,[string]$OutputPath)
+param([switch]$Form,[string]$OutputPath,[string]$Receipt,[switch]$HoldOpen)
 $ErrorActionPreference = 'Stop'
 if ($Form) {
     Add-Type -AssemblyName PresentationFramework
@@ -21,6 +21,7 @@ if ($Form) {
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
+if ($HoldOpen) { [IO.File]::WriteAllText($Receipt,$dir.FullName) }
 $file = Join-Path $dir.FullName 'result.txt'
 $report = [ordered]@{schema='desktop-roundtrip/1';scope='owned-synthetic-form';commit=$env:GITHUB_SHA;session=[Diagnostics.Process]::GetCurrentProcess().SessionId;interactive=[Environment]::UserInteractive;stage='launch';verified=0;stopped=$false;clean=$false;verdict='FAIL'}
 function Find-Control($root,$id) {
@@ -59,6 +60,11 @@ try {
         if ($i -eq 50) {throw 'Saved effect missing'}
         $report.verified++
     }
+    if ($HoldOpen) {
+        [IO.File]::WriteAllText((Join-Path $dir.FullName 'ready'),[string]$child.Id)
+        Start-Sleep -Seconds 30
+        throw 'Controller failed to stop the form'
+    }
     $report.stage = 'stop'
     if (!$child.CloseMainWindow() -or !$child.WaitForExit(5000)) {throw 'Stop failed'}
     $report.stopped = $true
@@ -71,6 +77,7 @@ try {
     $report.clean = !(Test-Path -LiteralPath $dir.FullName) -and (!$child -or $child.HasExited)
     if ($report.stage -eq 'complete' -and $report.clean -and $report.stopped -and $report.verified -eq 3) {$report.verdict='PASS'}
     $json = $report | ConvertTo-Json -Compress
+    if ($Receipt -and !$HoldOpen) { [IO.File]::WriteAllText($Receipt,$json) }
     Write-Output $json
     $json | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 }

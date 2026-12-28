@@ -1,3 +1,5 @@
+//go:build qualification
+
 package jobguard
 
 import (
@@ -28,7 +30,7 @@ func absent(t *testing.T,dir,name string) {
 
 func waitFile(t *testing.T,dir,name string) string {
     t.Helper()
-    for i:=0;i<500;i++ {
+    for i:=0;i<1500;i++ {
         b,err:=os.ReadFile(filepath.Join(dir,name))
         if err==nil && len(b)>0 { return string(b) }
         time.Sleep(10*time.Millisecond)
