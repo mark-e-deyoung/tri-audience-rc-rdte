@@ -79,7 +79,7 @@ jobs:
           go test -tags qualification -race -v -count=2 -timeout=120s . | Tee-Object -Variable lines
           if ($LASTEXITCODE) {throw 'Authority checks failed'}
           $expected = @(Get-ChildItem *_test.go -Exclude observer_windows_test.go | Select-String '^func (Test\w+)\(' | ForEach-Object { $_.Matches[0].Groups[1].Value })
-          if ($expected.Count -lt 26) {throw 'Missing test cases'}
+          if ($expected.Count -lt 27) {throw 'Missing test cases'}
           foreach ($case in $expected) {
             if (@($lines -match "^--- PASS: $case ").Count -ne 2) {throw "Missing or skipped $case"}
           }
