@@ -71,11 +71,12 @@ func checkSelectors(t *testing.T, hwnd uintptr) {
  if n,err:=c.Write(payload);err!=nil || n!=len(payload) {t.Fatal("request incomplete")}
  var msg struct{ ID string; OK bool; Result []struct{ AutomationID string `json:"automation_id"` } }
  if err:=frame(c,&msg);err!=nil {t.Fatal("observer response",err)}
- if msg.ID!="owned-form" || !msg.OK {t.Fatal("inspection refused or mismatched")}
+ t.Logf("response ok=%t correlated=%t empty_id=%t element_count=%d",msg.OK,msg.ID=="owned-form",msg.ID=="",len(msg.Result))
  counts:=map[string]int{}
  for _,v:=range msg.Result { counts[v.AutomationID]++ }
  if counts["editor"]!=1 || counts["save"]!=1 {t.Fatalf("selector evidence incomplete, elements=%d editor=%d save=%d",len(msg.Result),counts["editor"],counts["save"])}
- t.Log("verified read-only observation of both owned controls")
+ t.Log("payload contains both owned controls")
+ if msg.ID!="owned-form" || !msg.OK {t.Fatal("inspection refused or mismatched")}
 }
 
 func TestAuthorizedDesktopObservation(t *testing.T) {
