@@ -115,3 +115,50 @@ jobs:
           $env:GOPROXY = 'off'
           go test -tags qualification,observer -race -v -count=1 -timeout=90s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
           if ($LASTEXITCODE -or !($lines -match '^--- PASS: TestAuthorizedDesktopObservation ')) {throw 'Observation not proven'}
+  projected_observer:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble isolated observer test
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/WinInspect
+          ref: 5d00392336636e372a1b47c34bff9dffe5ecc12a
+          path: public-observer
+          persist-credentials: false
+      - name: Verify the independent public source projection
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          ./scripts/Test-ProjectedSource.ps1
+          if ($LASTEXITCODE) {throw 'Projection verification failed'}
+      - name: Compile the unchanged public observer for comparison
+        working-directory: public-observer
+        shell: pwsh
+        run: |
+          cmake -S source -B build -DWININSPECT_BUILD_TESTS=OFF -DWININSPECT_USE_OPENSSL=OFF
+          if ($LASTEXITCODE) {throw 'Configuration failed'}
+          cmake --build build --config Release --target wininspectd --parallel 3
+          if ($LASTEXITCODE) {throw 'Observer build failed'}
+      - name: Inspect the owned application under the same authorization checks
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $daemon = @(Get-ChildItem "$env:GITHUB_WORKSPACE\public-observer\build" -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Missing unique observer'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          (Get-FileHash $env:OBSERVER_FIXTURE).Hash
+          $env:GOPROXY = 'off'
+          go test -tags qualification,observer -race -v -count=1 -timeout=90s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or !($lines -match '^--- PASS: TestAuthorizedDesktopObservation ')) {throw 'Projected observer not proven'}
