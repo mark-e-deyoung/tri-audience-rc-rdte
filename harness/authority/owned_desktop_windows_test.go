@@ -115,7 +115,7 @@ func localDesktop(t *testing.T, session uint32) desktop {
 
 func TestOwnedDesktopPreemption(t *testing.T) { exerciseDesktop(t,false) }
 
-func exerciseDesktop(t *testing.T, observer bool) {
+func exerciseDesktop(t *testing.T, observer bool, probes ...func(*testing.T,uintptr,uint32)) {
  runtime.LockOSThread()
  defer runtime.UnlockOSThread()
  dir:=t.TempDir()
@@ -173,6 +173,7 @@ func exerciseDesktop(t *testing.T, observer bool) {
  if a.refresh()!=nil {t.Fatal("desktop changed")}
  if !a.Snapshot().LeaseActive {t.Fatal("desktop changed")}
  if observer {checkSelectors(t,hwnd)}
+ for _,probe:=range probes {probe(t,hwnd,uint32(pid))}
  if s,e:=syscall.WaitForSingleObject(process,0);s!=258 || e!=nil {t.Fatal("target exited early")}
  a.HumanActivity()
  if s:=a.Snapshot();s.WorkerAttached || s.DrainUnknown || s.LeaseActive || !s.StopRequested {t.Fatal("human preemption failed")}
