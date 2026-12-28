@@ -73,6 +73,7 @@ type controlledWorker interface {
 }
 
 type Authority struct {
+	preparing bool
 	policy workloadPolicy
 	pending *intent
 	worker controlledWorker

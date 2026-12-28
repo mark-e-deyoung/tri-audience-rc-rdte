@@ -48,7 +48,7 @@ func (a *Authority) challenge(actor [32]byte, kind PrincipalKind, ttl time.Durat
     a.mu.Lock()
     defer a.mu.Unlock()
     now,err:=a.nowLocked()
-    if err!=nil || !a.bound || a.drainUnknown || a.lease!=nil || a.worker!=nil ||
+    if err!=nil || a.preparing || !a.bound || a.drainUnknown || a.lease!=nil || a.worker!=nil ||
         a.policy.owner==[32]byte{} || actor==[32]byte{} || actor==a.policy.owner ||
         (kind!=Automation && kind!=Agent) || ttl<=0 || ttl>time.Minute ||
         a.epoch==^uint64(0) || (a.pending!=nil && now.Before(a.pending.expires)) {
@@ -88,4 +88,91 @@ func (a *Authority) admitSigned(i intent, ownerProof, callerProof []byte, prepar
     a.stopped=false
     a.lease=&Lease{id:key,actor:string(i.actor[:]),kind:i.kind,epoch:a.epoch,desktop:a.desktop,expires:i.expires}
     return a.startWorkerLocked(Ticket{id:i.nonce,epoch:a.epoch},w)
+}
+
+// Gate is an in-process authorization boundary for a single enrolled workload.
+// Its trusted initializer supplies the OS witness and a local preparation
+// function. Neither the signer nor the transport can substitute a command.
+type Gate struct {
+    issuer *Authority
+    observe func() (desktop,error)
+    prepare func() (controlledWorker,[32]byte,error)
+}
+
+type GrantRequest struct {
+    grant intent
+}
+
+func (r GrantRequest) OwnerMessage() []byte {return r.grant.message(1)}
+func (r GrantRequest) CallerMessage() []byte {return r.grant.message(2)}
+
+func newGate(policy workloadPolicy, observe func()(desktop,error), prepare func()(controlledWorker,[32]byte,error)) (*Gate,error) {
+    if observe==nil || prepare==nil {return nil,ErrDenied}
+    a,err:=newPolicyAuthority(policy)
+    if err!=nil {return nil,err}
+    return &Gate{issuer:a,observe:observe,prepare:prepare},nil
+}
+
+func (g *Gate) refresh() error {
+    d,err:=g.observe()
+    if err!=nil {g.issuer.observeOS(desktop{});return ErrDenied}
+    g.issuer.observeOS(d)
+    if !g.issuer.Snapshot().SessionBound {return ErrDenied}
+    return nil
+}
+
+func (g *Gate) Request(actor [32]byte, kind PrincipalKind, ttl time.Duration) (GrantRequest,error) {
+    if err:=g.refresh();err!=nil {return GrantRequest{},err}
+    i,err:=g.issuer.challenge(actor,kind,ttl)
+    return GrantRequest{grant:i},err
+}
+
+// Verify before preparation and again at the commit point. A concurrent
+// StopNow invalidates the challenge even while preparation is blocked.
+func (g *Gate) Admit(r GrantRequest, ownerProof, callerProof []byte) error {
+    i:=r.grant
+    a:=g.issuer
+    if !ed25519.Verify(a.policy.owner[:],i.message(1),ownerProof) ||
+        !ed25519.Verify(i.actor[:],i.message(2),callerProof) {return ErrDenied}
+    if g.refresh()!=nil {return ErrDenied}
+    a.mu.Lock()
+    now,err:=a.nowLocked()
+    valid:=err==nil && a.pending!=nil && *a.pending==i && !a.preparing && now.Before(i.expires)
+    if valid {a.preparing=true}
+    a.mu.Unlock()
+    if !valid {return ErrDenied}
+    defer func(){a.mu.Lock();a.preparing=false;a.mu.Unlock()}()
+    w,digest,err:=g.prepare()
+    if err!=nil || w==nil {
+        g.StopNow()
+        if w!=nil && w.Stop()!=nil {
+            a.mu.Lock();a.drainUnknown=true;a.revokeLocked();a.mu.Unlock()
+            return ErrOutcomeUnknown
+        }
+        return ErrDenied
+    }
+    // A failed observation revokes the pending intent. The issuer still
+    // consumes custody so every denial closes the suspended worker.
+    _=g.refresh()
+    return a.admitSigned(i,ownerProof,callerProof,digest,w)
+}
+
+func (g *Gate) StopNow(){g.issuer.StopNow()}
+func (g *Gate) HumanActivity(){g.issuer.HumanActivity()}
+func (g *Gate) Snapshot() Snapshot {return g.issuer.Snapshot()}
+
+// Watch runs in the trusted host for the lifetime of the gate. Termination
+// of monitoring revokes control. It never waits on the worker's application.
+func (g *Gate) Watch(done <-chan struct{}) error {
+    defer g.StopNow()
+    if done==nil {return ErrDenied}
+    timer:=time.NewTicker(100*time.Millisecond)
+    defer timer.Stop()
+    for {
+        select {
+        case <-done:return nil
+        case <-timer.C:
+            if err:=g.refresh();err!=nil {return err}
+        }
+    }
 }

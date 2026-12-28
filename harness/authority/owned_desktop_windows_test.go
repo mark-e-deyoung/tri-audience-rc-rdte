@@ -132,13 +132,20 @@ func exerciseDesktop(t *testing.T, observer bool) {
  data,e:=os.ReadFile(script)
  if e!=nil {t.Fatal(e)}
  digest:=sha256.Sum256(data)
- a,i,ownerProof,callerProof:=signedCase(t,d,digest)
  receipt:=filepath.Join(dir,"receipt")
  exe:=filepath.Join(os.Getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe")
- w,e:=jobguard.Prepare(exe,"-STA","-NoProfile","-File",script,"-Receipt",receipt,"-HoldOpen")
- if e!=nil {t.Fatal(e)}
- a.observeOS(localDesktop(t,session))
- if e=a.admitSigned(i,ownerProof,callerProof,digest,w);e!=nil {t.Fatal(e)}
+ a,r,ownerProof,callerProof:=gateCase(t,func()(desktop,error){
+  current:=localDesktop(t,session)
+  if current!=d {return desktop{},ErrDenied}
+  return current,nil
+ },func()(controlledWorker,[32]byte,error){
+  content,err:=os.ReadFile(script)
+  if err!=nil {return nil,[32]byte{},err}
+  w,err:=jobguard.Prepare(exe,"-STA","-NoProfile","-File",script,"-Receipt",receipt,"-HoldOpen")
+  if err!=nil {return nil,[32]byte{},err}
+  return w,sha256.Sum256(content),nil
+ },digest)
+ if e=a.Admit(r,ownerProof,callerProof);e!=nil {t.Fatal(e)}
  defer a.StopNow()
  folder:=marker(t,receipt)
  expected,err:=os.Stat(dir)
@@ -163,14 +170,14 @@ func exerciseDesktop(t *testing.T, observer bool) {
  file:=filepath.Join(folder,"result.txt")
  before:=marker(t,file)
  if !strings.HasPrefix(before,"ไทย-") {t.Fatal("saved outcome missing")}
- a.observeOS(localDesktop(t,session))
+ if a.refresh()!=nil {t.Fatal("desktop changed")}
  if !a.Snapshot().LeaseActive {t.Fatal("desktop changed")}
  if observer {checkSelectors(t,hwnd)}
  if s,e:=syscall.WaitForSingleObject(process,0);s!=258 || e!=nil {t.Fatal("target exited early")}
  a.HumanActivity()
  if s:=a.Snapshot();s.WorkerAttached || s.DrainUnknown || s.LeaseActive || !s.StopRequested {t.Fatal("human preemption failed")}
  if s,e:=syscall.WaitForSingleObject(process,0);s!=0 || e!=nil {t.Fatal("owned form survived")}
- e=a.admitSigned(i,ownerProof,callerProof,digest,new(admissionProbe))
+ e=a.Admit(r,ownerProof,callerProof)
  denied(t,e)
  time.Sleep(500*time.Millisecond)
  if marker(t,file)!=before {t.Fatal("late effect")}

@@ -83,3 +83,62 @@ func TestSignedWorkloadUnknownDrain(t *testing.T) {
  if !a.Snapshot().DrainUnknown {t.Fatal("unknown lost")}
  if _,err:=a.challenge(i.actor,Automation,time.Minute);err==nil {t.Fatal("quarantine failed")}
 }
+
+func gateCase(t *testing.T,observe func()(desktop,error),prepare func()(controlledWorker,[32]byte,error),digest [32]byte) (*Gate,GrantRequest,[]byte,[]byte) {
+ t.Helper()
+ owner,key,e:=ed25519.GenerateKey(rand.Reader)
+ if e!=nil {t.Fatal(e)}
+ actor,client,e:=ed25519.GenerateKey(rand.Reader)
+ if e!=nil {t.Fatal(e)}
+ g,e:=newGate(workloadPolicy{owner:[32]byte(owner),workload:digest},observe,prepare)
+ if e!=nil {t.Fatal(e)}
+ r,e:=g.Request([32]byte(actor),Automation,time.Minute)
+ if e!=nil {t.Fatal(e)}
+ return g,r,ed25519.Sign(key,r.OwnerMessage()),ed25519.Sign(client,r.CallerMessage())
+}
+
+func TestGateStopDuringPreparation(t *testing.T) {
+ entered,release:=make(chan struct{}),make(chan struct{})
+ w:=new(admissionProbe)
+ digest:=[32]byte{9}
+ g,r,o,c:=gateCase(t,func()(desktop,error){return testDesktop(),nil},func()(controlledWorker,[32]byte,error){
+  close(entered);<-release;return w,digest,nil
+ },digest)
+ result:=make(chan error,1)
+ go func(){result<-g.Admit(r,o,c)}()
+ select {case <-entered:case <-time.After(3*time.Second):t.Fatal("preparation not entered")}
+ g.HumanActivity()
+ close(release)
+ if !errors.Is(<-result,ErrDenied) || w.starts!=0 || w.stops!=1 {t.Fatal("stale worker survived")}
+}
+
+func TestGateRefusalBeforePreparation(t *testing.T) {
+ digest:=[32]byte{7}
+ g,r,o,c:=gateCase(t,func()(desktop,error){return testDesktop(),nil},func()(controlledWorker,[32]byte,error){
+  t.Fatal("unexpected preparation");return nil,digest,nil
+ },digest)
+ if g.Admit(r,o,nil)==nil || g.Admit(r,c,o)==nil {t.Fatal("invalid signature accepted")}
+ g.StopNow()
+ if g.Admit(r,o,c)==nil {t.Fatal("stale approval accepted")}
+}
+
+func TestGateMonitorLoss(t *testing.T) {
+ var lost atomic.Bool
+ w:=new(admissionProbe)
+ digest:=[32]byte{9}
+ g,r,o,c:=gateCase(t,func()(desktop,error){
+  if lost.Load(){return desktop{},ErrDenied}
+  return testDesktop(),nil
+ },func()(controlledWorker,[32]byte,error){return w,digest,nil},digest)
+ if e:=g.Admit(r,o,c);e!=nil {t.Fatal(e)}
+ result:=make(chan error,1)
+ done:=make(chan struct{})
+ defer close(done)
+ go func(){result<-g.Watch(done)}()
+ lost.Store(true)
+ select {
+ case err:=<-result:
+  if !errors.Is(err,ErrDenied)||g.Snapshot().LeaseActive||w.stops!=1 {t.Fatal("monitor did not revoke")}
+ case <-time.After(3*time.Second):t.Fatal("monitor timeout")
+ }
+}
