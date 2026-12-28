@@ -78,9 +78,25 @@ jobs:
           if ($LASTEXITCODE) {throw 'vet failed'}
           go test -tags qualification -race -v -count=2 -timeout=120s . | Tee-Object -Variable lines
           if ($LASTEXITCODE) {throw 'Authority checks failed'}
-          $expected = @(Get-ChildItem *_test.go | Select-String '^func (Test\w+)\(' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $expected = @(Get-ChildItem *_test.go -Exclude observer_windows_test.go | Select-String '^func (Test\w+)\(' | ForEach-Object { $_.Matches[0].Groups[1].Value })
           if ($expected.Count -lt 26) {throw 'Missing test cases'}
           foreach ($case in $expected) {
             if (@($lines -match "^--- PASS: $case ").Count -ne 2) {throw "Missing or skipped $case"}
           }
           "Verified $($expected.Count) authorization tests twice with race detection" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      - name: Observe the authorized form using the pinned public release
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'observer.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'observer'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SemperSupra/WinInspect/releases/download/v0.4.4/WinInspectPortable-v0.4.4.zip' -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '6ac0a65f774ffe69672f1c459254931ebfddb1e52c9fbec14b5db1348ccaad04') {throw 'Public asset digest mismatch'}
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          $daemon = @(Get-ChildItem $folder -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {Get-ChildItem $folder -Recurse -File -Filter *.exe | Select-Object Name; throw 'Missing unique observer'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          $env:GOPROXY = 'off'
+          go test -tags qualification,observer -race -v -count=1 -timeout=90s -run '^TestAuthorizedDesktopObservation$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or !($lines -match '^--- PASS: TestAuthorizedDesktopObservation ')) {throw 'Observation not proven'}
