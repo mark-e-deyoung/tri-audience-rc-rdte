@@ -3,6 +3,7 @@
 package nativeissuer
 
 import (
+ "crypto/sha256"
  "encoding/binary"
  "encoding/json"
  "fmt"
@@ -124,21 +125,20 @@ func exerciseDesktop(t *testing.T, observer bool) {
  getSession:=syscall.NewLazyDLL("kernel32.dll").NewProc("ProcessIdToSessionId")
  ok,_,_:=getSession.Call(uintptr(os.Getpid()),uintptr(unsafe.Pointer(&session)))
  if ok==0 || session==0 {t.Fatal("interactive session required")}
- // Synthetic policy for this owned fixture only. No human approval claim.
+ // Only the test fixture owns both ephemeral signing keys.
  d:=localDesktop(t,session)
- a:=New()
- a.observeOS(d)
- l,e:=a.approveLocal(localConsent{actor:"fixture",kind:Automation,desktop:d,approved:true},time.Minute)
- if e!=nil {t.Fatal(e)}
- ticket,e:=a.Begin("fixture",Automation,l)
- if e!=nil {t.Fatal(e)}
  script,e:=filepath.Abs("internal/roundtrip.ps1")
  if e!=nil {t.Fatal(e)}
+ data,e:=os.ReadFile(script)
+ if e!=nil {t.Fatal(e)}
+ digest:=sha256.Sum256(data)
+ a,i,ownerProof,callerProof:=signedCase(t,d,digest)
  receipt:=filepath.Join(dir,"receipt")
  exe:=filepath.Join(os.Getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe")
  w,e:=jobguard.Prepare(exe,"-STA","-NoProfile","-File",script,"-Receipt",receipt,"-HoldOpen")
  if e!=nil {t.Fatal(e)}
- if e=a.admitSuspended("fixture",Automation,l,ticket,w);e!=nil {t.Fatal(e)}
+ a.observeOS(localDesktop(t,session))
+ if e=a.admitSigned(i,ownerProof,callerProof,digest,w);e!=nil {t.Fatal(e)}
  defer a.StopNow()
  folder:=marker(t,receipt)
  expected,err:=os.Stat(dir)
@@ -170,7 +170,7 @@ func exerciseDesktop(t *testing.T, observer bool) {
  a.HumanActivity()
  if s:=a.Snapshot();s.WorkerAttached || s.DrainUnknown || s.LeaseActive || !s.StopRequested {t.Fatal("human preemption failed")}
  if s,e:=syscall.WaitForSingleObject(process,0);s!=0 || e!=nil {t.Fatal("owned form survived")}
- _,e=a.Begin("fixture",Automation,l)
+ e=a.admitSigned(i,ownerProof,callerProof,digest,new(admissionProbe))
  denied(t,e)
  time.Sleep(500*time.Millisecond)
  if marker(t,file)!=before {t.Fatal("late effect")}

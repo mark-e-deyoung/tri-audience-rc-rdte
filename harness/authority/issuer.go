@@ -73,6 +73,8 @@ type controlledWorker interface {
 }
 
 type Authority struct {
+	policy workloadPolicy
+	pending *intent
 	worker controlledWorker
 	workerTicket Ticket
 	workerTimer *time.Timer
@@ -105,6 +107,7 @@ func (a *Authority) revokeLocked() {
 	a.stopped = true
 	a.lease = nil
 	clear(a.tickets)
+	a.pending = nil
 	if a.workerTimer != nil {
 		a.workerTimer.Stop()
 		a.workerTimer = nil
@@ -137,7 +140,7 @@ func (a *Authority) observeOS(d desktop) {
 func (a *Authority) approveLocal(c localConsent, ttl time.Duration) (Lease, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.bound || a.desktop != c.desktop || !c.approved || c.actor == "" ||
+	if a.policy.owner != [32]byte{} || !a.bound || a.desktop != c.desktop || !c.approved || c.actor == "" ||
 		(c.kind != Agent && c.kind != Automation) || ttl <= 0 || ttl > time.Hour {
 		// A failed local approval invalidates any prior lease as well.
 		a.revokeLocked()
@@ -335,6 +338,10 @@ func (a *Authority) admitSuspended(actor string, kind PrincipalKind, lease Lease
 		return ErrDenied
 	}
 	delete(a.tickets, t.id)
+	return a.startWorkerLocked(t, w)
+}
+
+func (a *Authority) startWorkerLocked(t Ticket, w controlledWorker) error {
 	a.worker, a.workerTicket = w, t
 	remaining := a.lease.expires.Sub(a.lastClock)
 	a.workerTimer = time.AfterFunc(remaining, func() {
