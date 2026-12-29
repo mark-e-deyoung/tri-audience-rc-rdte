@@ -13,6 +13,9 @@ import (
     "os/exec"
     "path/filepath"
     "strings"
+    "strconv"
+    "syscall"
+    "unsafe"
     "sync/atomic"
     "testing"
     "time"
@@ -22,7 +25,9 @@ import (
 
 // Only the disposable test driver sees the fixture control channel.
 // Signing, observation and stop are never routes of the ASGI application.
-func TestGuestAdmissionBridge(t *testing.T) {
+func TestGuestAdmissionBridge(t *testing.T) { exerciseGuestAdmission(t,nil) }
+
+func exerciseGuestAdmission(t *testing.T, probe func(*testing.T,uintptr,uint32)) {
     f:=brokerCase(t,Automation)
     dir:=t.TempDir()
     t.Setenv("RUNNER_TEMP",dir)
@@ -94,13 +99,28 @@ func TestGuestAdmissionBridge(t *testing.T) {
             parent,pe:=os.Stat(filepath.Dir(folder))
             info,ie:=os.Lstat(folder)
             if re!=nil || pe!=nil || ie!=nil || !os.SameFile(root,parent) || !info.IsDir() || info.Mode()&os.ModeSymlink!=0 {t.Fatal("unexpected output root")}
-            marker(t,filepath.Join(folder,"ready"))
+            pid,err:=strconv.ParseUint(marker(t,filepath.Join(folder,"ready")),10,32)
+            if err!=nil || pid==0 {t.Fatal("missing process identity")}
             output=filepath.Join(folder,"result.txt")
             before=marker(t,output)
             s:=b.Status()
             if !strings.HasPrefix(before,"ไทย-") || s.Starts!=1 || !s.State.LeaseActive || !s.State.WorkerAttached {t.Fatal("effect or lease missing")}
+            h,err:=syscall.OpenProcess(0x101000,false,uint32(pid))
+            if err!=nil {t.Fatal("no live target")}
+            defer syscall.CloseHandle(h)
+            var session,actualPID uint32
+            ok,_,_:=syscall.NewLazyDLL("kernel32.dll").NewProc("ProcessIdToSessionId").Call(uintptr(pid),uintptr(unsafe.Pointer(&session)))
+            if ok==0 || session!=f.scope.Session {t.Fatal("target session changed")}
+            ui:=syscall.NewLazyDLL("user32.dll")
+            title,_:=syscall.UTF16PtrFromString("Round trip")
+            hwnd,_,_:=ui.NewProc("FindWindowW").Call(0,uintptr(unsafe.Pointer(title)))
+            ui.NewProc("GetWindowThreadProcessId").Call(hwnd,uintptr(unsafe.Pointer(&actualPID)))
+            if hwnd==0 || actualPID!=uint32(pid) {t.Fatal("window identity mismatch")}
+            if probe!=nil {probe(t,hwnd,actualPID)}
+            if state,e:=syscall.WaitForSingleObject(h,0);state!=258 || e!=nil || !b.Status().State.LeaseActive {t.Fatal("premature exit")}
             if b.Stop()!=nil || b.Close()!=nil {t.Fatal("stop unresolved")}
             if s=b.Status();!s.Stopped || !s.State.MonitorEnded || s.State.WorkerAttached || s.State.DrainUnknown {t.Fatal("unclean drain")}
+            if state,e:=syscall.WaitForSingleObject(h,0);state!=0 || e!=nil {t.Fatal("target survived stop")}
             b=f.open(t,digest,prepare)
             send("reopened")
         default:t.Fatal("unexpected fixture request")
