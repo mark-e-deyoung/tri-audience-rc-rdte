@@ -41,8 +41,8 @@ jobs:
           $list = go test -tags qualification,hostedtakeover -list '^Test' .
           if ($LASTEXITCODE) {throw 'Test enumeration failed'}
           $expected = @($list -cmatch '^Test[A-Z0-9_]\w*$')
-          if ($expected.Count -lt 52) {throw 'Missing test cases'}
-          foreach ($required in @('TestBrokerOwnedTask','TestBrokerStopDuringPreparation','TestBrokerStaleSessionAndExpiry','TestProcessLossReservation','TestReservedPreparationFailure','TestHistoryRecordBoundaries','TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
+          if ($expected.Count -lt 53) {throw 'Missing test cases'}
+          foreach ($required in @('TestExternalBrokerAcceptance','TestBrokerOwnedTask','TestBrokerStopDuringPreparation','TestBrokerStaleSessionAndExpiry','TestProcessLossReservation','TestReservedPreparationFailure','TestHistoryRecordBoundaries','TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
             if ($expected -cnotcontains $required) { throw "Missing $required" }
           }
           foreach ($case in $expected) {
