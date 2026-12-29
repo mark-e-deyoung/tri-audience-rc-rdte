@@ -5,6 +5,7 @@ import (
     "crypto/rand"
     "encoding/binary"
     "time"
+    "sync"
 )
 
 // This is an unattended, single-workload policy. Only the trusted host
@@ -74,10 +75,12 @@ func (a *Authority) admitSigned(i intent, ownerProof, callerProof []byte, prepar
         }
         return ErrDenied
     }
-    if a.pending==nil || *a.pending!=i || !a.bound || a.drainUnknown ||
+    if a.pending==nil || *a.pending!=i {return reject()}
+    // Consume this exact challenge even when the prepared workload differs.
+    a.pending=nil
+    if a.monitorEnded || !a.bound || a.drainUnknown ||
         a.worker!=nil || a.lease!=nil || i.epoch!=a.epoch ||
         i.workload!=a.policy.workload || prepared!=i.workload { return reject() }
-    a.pending=nil
     if !ed25519.Verify(a.policy.owner[:],i.message(1),ownerProof) ||
         !ed25519.Verify(i.actor[:],i.message(2),callerProof) { return reject() }
     now,err:=a.nowLocked()
@@ -94,6 +97,7 @@ func (a *Authority) admitSigned(i intent, ownerProof, callerProof []byte, prepar
 // Its trusted initializer supplies the OS witness and a local preparation
 // function. Neither the signer nor the transport can substitute a command.
 type Gate struct {
+    sampleMu sync.Mutex
     issuer *Authority
     observe func() (desktop,error)
     prepare func() (controlledWorker,[32]byte,error)
@@ -114,6 +118,8 @@ func newGate(policy workloadPolicy, observe func()(desktop,error), prepare func(
 }
 
 func (g *Gate) refresh() error {
+    g.sampleMu.Lock()
+    defer g.sampleMu.Unlock()
     d,err:=g.observe()
     if err!=nil {g.issuer.observeOS(desktop{});return ErrDenied}
     g.issuer.observeOS(d)
@@ -164,7 +170,16 @@ func (g *Gate) Snapshot() Snapshot {return g.issuer.Snapshot()}
 // Watch runs in the trusted host for the lifetime of the gate. Termination
 // of monitoring revokes control. It never waits on the worker's application.
 func (g *Gate) Watch(done <-chan struct{}) error {
-    defer g.StopNow()
+    // A replacement monitor requires a new gate and fresh enrollment.
+    defer func(){
+        a:=g.issuer
+        a.mu.Lock()
+        defer a.mu.Unlock()
+        a.monitorEnded=true
+        a.bound=false
+        a.desktop=desktop{}
+        a.revokeLocked()
+    }()
     if done==nil {return ErrDenied}
     timer:=time.NewTicker(100*time.Millisecond)
     defer timer.Stop()
