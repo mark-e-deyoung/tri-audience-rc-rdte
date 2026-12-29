@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   authority:
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 6
     env:
       DISPOSABLE_CONSOLE: enabled
@@ -36,11 +40,14 @@ jobs:
           $list = go test -tags qualification,hostedtakeover -list '^Test' .
           if ($LASTEXITCODE) {throw 'Test enumeration failed'}
           $expected = @($list -cmatch '^Test[A-Z0-9_]\w*$')
-          if ($expected.Count -lt 46) {throw 'Missing test cases'}
-          foreach ($required in @('TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
+          if ($expected.Count -lt 49) {throw 'Missing test cases'}
+          foreach ($required in @('TestProcessLossReservation','TestReservedPreparationFailure','TestHistoryRecordBoundaries','TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
             if ($expected -cnotcontains $required) { throw "Missing $required" }
           }
           foreach ($case in $expected) {
             if (@($lines -cmatch "^--- PASS: $case ").Count -ne 2) {throw "Missing or skipped $case"}
+          }
+          foreach ($case in @('before','after')) {
+            if (@($lines -cmatch "^\s*--- PASS: TestProcessLossReservation/$case ").Count -ne 2) {throw "Missing interruption $case"}
           }
           "Verified $($expected.Count) authorization tests twice with race detection" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

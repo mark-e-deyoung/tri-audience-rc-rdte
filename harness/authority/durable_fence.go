@@ -1,13 +1,11 @@
 package nativeissuer
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
 	"os"
-	"strings"
 	"sync"
 )
 
@@ -52,13 +50,14 @@ func loadFence(path string, allowCreate bool) (*durableFence, error) {
 	j := &durableFence{file: f, seen: make(map[string]struct{})}
 	// A previous short write, checksum failure, or trailing garbage is not
 	// discardable recovery data: fail closed instead of reusing an ID.
-	reader := bufio.NewReader(f)
+	var record [durableFenceLineSize]byte
 	for {
-		line, err := reader.ReadString('\n')
-		if err == io.EOF && line == "" { break }
-		if err != nil || len(line) != durableFenceLineSize || !strings.HasSuffix(line, "\n") {
+		n, err := io.ReadFull(f, record[:])
+		if err == io.EOF && n == 0 { break }
+		if err != nil || n != len(record) || record[n-1] != '\n' {
 			return cleanup()
 		}
+		line := string(record[:])
 		idDigest := line[:64]
 		checksum := line[65:129]
 		if line[64] != ' ' || !validLowerHexDigest(idDigest) || !validLowerHexDigest(checksum) {
@@ -68,7 +67,6 @@ func loadFence(path string, allowCreate bool) (*durableFence, error) {
 		if hex.EncodeToString(expected[:]) != checksum { return cleanup() }
 		if _, duplicate := j.seen[idDigest]; duplicate { return cleanup() }
 		j.seen[idDigest] = struct{}{}
-		if err == io.EOF { break }
 	}
 	if _, err := f.Seek(0, io.SeekEnd); err != nil { return cleanup() }
 	return j, nil
