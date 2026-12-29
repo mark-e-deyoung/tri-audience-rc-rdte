@@ -1,0 +1,136 @@
+name: Rebuild and verify signed profiles
+on:
+  push:
+    branches: ['qualification/repeatable-profiles-20261229']
+permissions:
+  contents: read
+concurrency:
+  group: signed-observer-rebuild-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  profiles:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: suite
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: SemperSupra/WinInspect
+          ref: 07bd1ea72769f0c8ae54b722ed6603e5c8492f41
+          persist-credentials: false
+          path: observer
+      - name: Verify public source
+        working-directory: observer
+        run: |
+          if ((git rev-parse HEAD) -cne '07bd1ea72769f0c8ae54b722ed6603e5c8492f41') { throw 'source mismatch' }
+          ./scripts/Test-PublicDeployPlane.ps1
+          ./scripts/Test-ProjectedSourcePathSafety.ps1
+          ./scripts/Test-ProjectedSource.ps1
+      - name: Build pinned static OpenSSL for Windows x64
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'wininspect-openssl'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $inputs = @(
+            @{
+              Url = 'https://github.com/openssl/openssl/releases/download/openssl-3.0.22/openssl-3.0.22.tar.gz'
+              Sha256 = '67ebca7e50d17383028045486653492195b83db95f8558709701bb47b5c1ef81'
+            },
+            @{
+              Url = 'https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_54231_64bit/strawberry-perl-5.42.3.1-64bit-portable.zip'
+              Sha256 = '6a081a811781c30aca51dbc036afd93092af91e3297901f02c17043795a10690'
+            }
+          )
+          foreach ($inputArchive in $inputs) {
+            $archive = Join-Path $work ([IO.Path]::GetFileName($inputArchive.Url))
+            Invoke-WebRequest -Uri $inputArchive.Url -OutFile $archive -TimeoutSec 300
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $inputArchive.Sha256) {
+              throw "Build input SHA-256 mismatch: $archive"
+            }
+            tar.exe -xf $archive -C $work
+            if ($LASTEXITCODE -ne 0) { throw "Build input extraction failed: $archive" }
+          }
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'MSVC x64 tools were not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $perl = Join-Path $work 'perl/bin/perl.exe'
+          if (!(Test-Path -LiteralPath $perl -PathType Leaf)) { throw 'Verified portable Perl was not found.' }
+          $prefix = Join-Path $work 'static-x64'
+          $batch = Join-Path $work 'build.cmd'
+          @"
+          @echo off
+          call "$vcvars" || exit /b 1
+          "$perl" Configure VC-WIN64A no-shared no-asm no-tests --prefix="$prefix" --openssldir="$prefix\ssl" || exit /b 1
+          nmake /NOLOGO > "$work\build.log" 2>&1 || exit /b 1
+          nmake /NOLOGO install_sw >> "$work\build.log" 2>&1 || exit /b 1
+          "@ | Set-Content -LiteralPath $batch -Encoding ascii
+          Push-Location (Join-Path $work 'openssl-3.0.22')
+          try {
+            $env:PATH = (Split-Path -Parent $perl) + ';' + $env:PATH
+            cmd.exe /c $batch
+            if ($LASTEXITCODE -ne 0) {
+              Get-Content -LiteralPath (Join-Path $work 'build.log') -Tail 50 -ErrorAction SilentlyContinue
+              throw 'Pinned OpenSSL build failed.'
+            }
+          } finally {
+            Pop-Location
+          }
+          foreach ($library in @('libcrypto.lib', 'libssl.lib')) {
+            if (!(Test-Path -LiteralPath (Join-Path $prefix "lib/$library") -PathType Leaf)) {
+              throw "Expected static OpenSSL library is absent: $library"
+            }
+          }
+          "OPENSSL_ROOT_DIR=$prefix" >> $env:GITHUB_ENV
+
+      - name: Build public projection
+        working-directory: observer
+        run: |
+          cmake -S source -B build -DWININSPECT_BUILD_TESTS=OFF -DWININSPECT_USE_OPENSSL=ON "-DOPENSSL_ROOT_DIR=$env:OPENSSL_ROOT_DIR" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { throw 'configure' }
+          cmake --build build --config Release --target wininspectd --parallel 3
+          if ($LASTEXITCODE) { throw 'build' }
+          $daemon = @(Get-ChildItem build -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Expected one daemon'}
+          $hash = (Get-FileHash $daemon[0].FullName).Hash
+          "OBSERVER_FIXTURE=$($daemon[0].FullName)" >> $env:GITHUB_ENV
+          "EXPECTED=$hash" >> $env:GITHUB_ENV
+          "Source 07bd1ea72769f0c8ae54b722ed6603e5c8492f41 daemon SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "Daemon SHA256 $hash"
+      - name: Stage disposable suite
+        working-directory: suite/harness/authority
+        run: |
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+      - name: TestSignedLocalPilot
+        if: ${{ !cancelled() && env.EXPECTED != '' }}
+        working-directory: suite/harness/authority
+        run: |
+          if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -cne $env:EXPECTED) { throw 'daemon mismatch' }
+          $env:GOPROXY = 'off'
+          $env:GOTOOLCHAIN = 'local'
+          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^TestSignedLocalPilot$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestSignedLocalPilot ').Count -ne 2) {throw 'Profile unproven'}
+          "PASS TestSignedLocalPilot twice $env:EXPECTED" >> $env:GITHUB_STEP_SUMMARY
+          "TestSignedLocalPilot=passed" >> $env:GITHUB_ENV
+      - name: TestSignedMTLSPilot
+        if: ${{ !cancelled() && env.EXPECTED != '' }}
+        working-directory: suite/harness/authority
+        run: |
+          if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -cne $env:EXPECTED) { throw 'daemon mismatch' }
+          $env:GOPROXY = 'off'
+          $env:GOTOOLCHAIN = 'local'
+          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^TestSignedMTLSPilot$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestSignedMTLSPilot ').Count -ne 2) {throw 'Profile unproven'}
+          "PASS TestSignedMTLSPilot twice $env:EXPECTED" >> $env:GITHUB_STEP_SUMMARY
+          "TestSignedMTLSPilot=passed" >> $env:GITHUB_ENV
+      - name: Require both profiles
+        if: always()
+        run: |
+          if ($env:TestSignedLocalPilot -ne 'passed' -or $env:TestSignedMTLSPilot -ne 'passed') { throw 'Incomplete profiles' }
