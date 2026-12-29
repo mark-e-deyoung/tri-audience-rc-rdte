@@ -10,6 +10,9 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "strconv"
+    "syscall"
+    "unsafe"
     "sync"
     "sync/atomic"
     "testing"
@@ -52,7 +55,9 @@ func (f brokerFixture) sign(t *testing.T,b *Broker)([]byte,[]byte) {
     return ed25519.Sign(f.owner,o),ed25519.Sign(f.caller,c)
 }
 
-func TestBrokerOwnedTask(t *testing.T) {
+func TestBrokerOwnedTask(t *testing.T) { exerciseBrokerDesktop(t,nil) }
+
+func exerciseBrokerDesktop(t *testing.T, probe func(*testing.T,uintptr,uint32)) {
     f:=brokerCase(t,Automation)
     dir:=t.TempDir()
     t.Setenv("RUNNER_TEMP",dir)
@@ -108,8 +113,24 @@ func TestBrokerOwnedTask(t *testing.T) {
     before:=marker(t,output)
     if !strings.HasPrefix(before,"ไทย-") {t.Fatal("missing saved effect")}
     if s:=b.Status();s.Starts!=1 || s.Denials!=35 || !s.State.LeaseActive || !s.State.WorkerAttached {t.Fatal("missing admission receipt")}
+    pid,err:=strconv.ParseUint(marker(t,filepath.Join(folder,"ready")),10,32)
+    if err!=nil || pid==0 {t.Fatal("missing process identity")}
+    h,err:=syscall.OpenProcess(0x101000,false,uint32(pid))
+    if err!=nil {t.Fatal("no live target")}
+    defer syscall.CloseHandle(h)
+    var session,actualPID uint32
+    ok,_,_:=syscall.NewLazyDLL("kernel32.dll").NewProc("ProcessIdToSessionId").Call(uintptr(pid),uintptr(unsafe.Pointer(&session)))
+    if ok==0 || session!=f.scope.Session {t.Fatal("target session changed")}
+    ui:=syscall.NewLazyDLL("user32.dll")
+    title,_:=syscall.UTF16PtrFromString("Round trip")
+    hwnd,_,_:=ui.NewProc("FindWindowW").Call(0,uintptr(unsafe.Pointer(title)))
+    ui.NewProc("GetWindowThreadProcessId").Call(hwnd,uintptr(unsafe.Pointer(&actualPID)))
+    if hwnd==0 || actualPID!=uint32(pid) {t.Fatal("window identity mismatch")}
+    if probe!=nil {probe(t,hwnd,actualPID)}
+    if state,e:=syscall.WaitForSingleObject(h,0);state!=258 || e!=nil || !b.Status().State.LeaseActive {t.Fatal("premature exit")}
     if b.Stop()!=nil || b.Close()!=nil {t.Fatal("stop or close unresolved")}
     if s:=b.Status();!s.Stopped || !s.State.MonitorEnded || s.State.WorkerAttached || s.State.DrainUnknown {t.Fatal("unclean drain")}
+    if state,e:=syscall.WaitForSingleObject(h,0);state!=0 || e!=nil {t.Fatal("target survived stop")}
     next:=f.open(t,digest,prepare)
     a,c:=f.sign(t,next)
     if next.Dispatch("run-enrolled",f.scope,a,c)==nil || calls.Load()!=1 {t.Fatal("replay after reopen")}

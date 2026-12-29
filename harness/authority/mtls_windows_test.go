@@ -20,7 +20,10 @@ import (
  "winbot/nativeissuer/internal/jobguard"
 )
 
-func TestSignedMTLSPilot(t *testing.T) {
+func TestSignedMTLSPilot(t *testing.T) { verifyMTLSPilot(t,false) }
+func TestBrokerMTLSPilot(t *testing.T) { verifyMTLSPilot(t,true) }
+
+func verifyMTLSPilot(t *testing.T, broker bool) {
  dir:=t.TempDir()
  path:=func(name string)string{return filepath.Join(dir,name)}
  openssl:=func(args ...string){
@@ -43,7 +46,7 @@ func TestSignedMTLSPilot(t *testing.T) {
  pem,e:=os.ReadFile(path("ca.pem"))
  if e!=nil || !roots.AppendCertsFromPEM(pem){t.Fatal("fixture CA")}
  config:=&tls.Config{ServerName:"smoke.test",Certificates:[]tls.Certificate{client},RootCAs:roots,MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13}
- exerciseDesktop(t,false,func(t *testing.T,hwnd uintptr,pid uint32){
+ probe:=func(t *testing.T,hwnd uintptr,pid uint32){
   listener,e:=net.Listen("tcp4","127.0.0.1:0")
   if e!=nil{t.Fatal(e)}
   addr:=listener.Addr().String()
@@ -90,5 +93,6 @@ func TestSignedMTLSPilot(t *testing.T) {
    }
    t.Log(method,"verified TLS 1.3 correlated result")
   }
- })
+ }
+ if broker {exerciseBrokerDesktop(t,probe)} else {exerciseDesktop(t,false,probe)}
 }
