@@ -3,6 +3,9 @@
 package nativeissuer
 
 import (
+ "context"
+ "crypto/ed25519"
+ "crypto/rand"
  "crypto/sha256"
  "encoding/binary"
  "encoding/json"
@@ -87,32 +90,6 @@ func checkSelectors(t *testing.T, hwnd uintptr) {
  if msg.ID!="owned-form" || !msg.OK {t.Fatal("inspection refused or mismatched")}
 }
 
-// Bind the disposable test policy to the current process logon and the
-// default interactive desktop. No token, SID or logon value is logged.
-func localDesktop(t *testing.T, session uint32) desktop {
- t.Helper()
- var tok syscall.Token
- current,e:=syscall.GetCurrentProcess()
- if e!=nil {t.Fatal(e)}
- if e=syscall.OpenProcessToken(current,syscall.TOKEN_QUERY,&tok); e!=nil {t.Fatal(e)}
- defer tok.Close()
- var stats [16]uint64
- var size uint32
- if e=syscall.GetTokenInformation(tok,syscall.TokenStatistics,(*byte)(unsafe.Pointer(&stats)),uint32(unsafe.Sizeof(stats)),&size);e!=nil || size<16 {t.Fatalf("missing logon statistics size=%d error=%v",size,e)}
- auth:=stats[1]
- if auth==0 {t.Fatal("missing logon identity")}
- ui:=syscall.NewLazyDLL("user32.dll")
- handle,_,_:=ui.NewProc("OpenInputDesktop").Call(0,0,1)
- if handle==0 {t.Fatal("no input desktop")}
- defer ui.NewProc("CloseDesktop").Call(handle)
- var name [128]uint16
- ok,_,_:=ui.NewProc("GetUserObjectInformationW").Call(handle,2,uintptr(unsafe.Pointer(&name)),unsafe.Sizeof(name),uintptr(unsafe.Pointer(&size)))
- if ok==0 || !strings.EqualFold(syscall.UTF16ToString(name[:]),"default") {t.Fatal("non-default desktop")}
- active,_,_:=syscall.NewLazyDLL("kernel32.dll").NewProc("WTSGetActiveConsoleSessionId").Call()
- if uint32(active)!=session || session==0xffffffff {t.Fatal("not active console")}
- return desktop{session:session,logon:fmt.Sprint(auth),active:true,inputDefault:true}
-}
-
 // Pin both files throughout this disposable exercise. This proves sharing
 // constraints on the opened files, not custody of the enclosing directories.
 func pinFixture(t *testing.T, name string) *os.File {
@@ -163,7 +140,10 @@ func exerciseDesktop(t *testing.T, observer bool, probes ...func(*testing.T,uint
  ok,_,_:=getSession.Call(uintptr(os.Getpid()),uintptr(unsafe.Pointer(&session)))
  if ok==0 || session==0 {t.Fatal("interactive session required")}
  // Only the test fixture owns both ephemeral signing keys.
- d:=localDesktop(t,session)
+ ownerKey,ownerSigner,e:=ed25519.GenerateKey(rand.Reader)
+ if e!=nil {t.Fatal(e)}
+ actorKey,actorSigner,e:=ed25519.GenerateKey(rand.Reader)
+ if e!=nil {t.Fatal(e)}
  script,e:=filepath.Abs("internal/roundtrip.ps1")
  if e!=nil {t.Fatal(e)}
  receipt:=filepath.Join(dir,"receipt")
@@ -174,16 +154,18 @@ func exerciseDesktop(t *testing.T, observer bool, probes ...func(*testing.T,uint
  defer scriptPin.Close()
  args:=[]string{"-STA","-NoProfile","-File",script,"-Receipt",receipt,"-HoldOpen"}
  digest:=measureFixture(t,exePin,scriptPin,args)
- a,r,ownerProof,callerProof:=gateCase(t,func()(desktop,error){
-  current:=localDesktop(t,session)
-  if current!=d {return desktop{},ErrDenied}
-  return current,nil
- },func()(controlledWorker,[32]byte,error){
+ a,e:=NewLocalController(context.Background(),[32]byte(ownerKey),digest,func()(*jobguard.Worker,[32]byte,error){
   measured:=measureFixture(t,exePin,scriptPin,args)
   w,err:=jobguard.Prepare(exe,args...)
   if err!=nil {return nil,[32]byte{},err}
   return w,measured,nil
- },digest)
+ })
+ if e!=nil {t.Fatal(e)}
+ defer func(){if err:=a.Close();err!=nil {t.Error(err)}}()
+ r,e:=a.Request([32]byte(actorKey),Automation,time.Minute)
+ if e!=nil {t.Fatal(e)}
+ ownerProof:=ed25519.Sign(ownerSigner,r.OwnerMessage())
+ callerProof:=ed25519.Sign(actorSigner,r.CallerMessage())
  if e=a.Admit(r,ownerProof,callerProof);e!=nil {t.Fatal(e)}
  defer a.StopNow()
  folder:=marker(t,receipt)
@@ -209,11 +191,11 @@ func exerciseDesktop(t *testing.T, observer bool, probes ...func(*testing.T,uint
  file:=filepath.Join(folder,"result.txt")
  before:=marker(t,file)
  if !strings.HasPrefix(before,"ไทย-") {t.Fatal("saved outcome missing")}
- if a.refresh()!=nil {t.Fatal("desktop changed")}
  if !a.Snapshot().LeaseActive {t.Fatal("desktop changed")}
  if observer {checkSelectors(t,hwnd)}
  for _,probe:=range probes {probe(t,hwnd,uint32(pid))}
  if s,e:=syscall.WaitForSingleObject(process,0);s!=258 || e!=nil {t.Fatal("target exited early")}
+ if s:=a.Snapshot();!s.LeaseActive || s.MonitorEnded || !s.WorkerAttached {t.Fatal("unexpected preemption")}
  a.HumanActivity()
  if s:=a.Snapshot();s.WorkerAttached || s.DrainUnknown || s.LeaseActive || !s.StopRequested {t.Fatal("human preemption failed")}
  if s,e:=syscall.WaitForSingleObject(process,0);s!=0 || e!=nil {t.Fatal("owned form survived")}
