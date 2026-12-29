@@ -109,12 +109,14 @@ func exerciseBrokerDesktop(t *testing.T, probe func(*testing.T,uintptr,uint32)) 
     parent,pe:=os.Stat(filepath.Dir(folder))
     info,ie:=os.Lstat(folder)
     if err!=nil || pe!=nil || ie!=nil || !os.SameFile(root,parent) || !info.IsDir() || info.Mode()&os.ModeSymlink!=0 {t.Fatal("unexpected output root")}
+    // The form writes three successive values. Wait for its completion
+    // marker before reading the independently saved final value.
+    pid,err:=strconv.ParseUint(marker(t,filepath.Join(folder,"ready")),10,32)
+    if err!=nil || pid==0 {t.Fatal("missing process identity")}
     output:=filepath.Join(folder,"result.txt")
     before:=marker(t,output)
     if !strings.HasPrefix(before,"ไทย-") {t.Fatal("missing saved effect")}
     if s:=b.Status();s.Starts!=1 || s.Denials!=35 || !s.State.LeaseActive || !s.State.WorkerAttached {t.Fatal("missing admission receipt")}
-    pid,err:=strconv.ParseUint(marker(t,filepath.Join(folder,"ready")),10,32)
-    if err!=nil || pid==0 {t.Fatal("missing process identity")}
     h,err:=syscall.OpenProcess(0x101000,false,uint32(pid))
     if err!=nil {t.Fatal("no live target")}
     defer syscall.CloseHandle(h)
