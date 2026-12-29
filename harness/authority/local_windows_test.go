@@ -21,6 +21,11 @@ func TestSignedLocalPilot(t *testing.T) { verifyLocalPilot(t,false) }
 func TestBrokerLocalPilot(t *testing.T) { verifyLocalPilot(t,true) }
 
 func verifyLocalPilot(t *testing.T, broker bool) {
+ probe:=makeLocalProbe(t)
+ if broker {exerciseBrokerDesktop(t,probe)} else {exerciseDesktop(t,false,probe)}
+}
+
+func makeLocalProbe(t *testing.T) func(*testing.T,uintptr,uint32) {
  probe:=func(t *testing.T,hwnd uintptr,pid uint32){
   var nonce [16]byte
   if _,e:=rand.Read(nonce[:]);e!=nil{t.Fatal(e)}
@@ -61,5 +66,5 @@ func verifyLocalPilot(t *testing.T, broker bool) {
   if counts["editor"]!=1 || counts["save"]!=1{t.Fatal("missing or ambiguous selectors")}
   t.Log("verified local correlation, epoch and unique owned selectors")
  }
- if broker {exerciseBrokerDesktop(t,probe)} else {exerciseDesktop(t,false,probe)}
+ return probe
 }

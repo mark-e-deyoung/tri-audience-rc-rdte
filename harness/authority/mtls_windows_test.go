@@ -24,6 +24,11 @@ func TestSignedMTLSPilot(t *testing.T) { verifyMTLSPilot(t,false) }
 func TestBrokerMTLSPilot(t *testing.T) { verifyMTLSPilot(t,true) }
 
 func verifyMTLSPilot(t *testing.T, broker bool) {
+ probe:=makeMTLSProbe(t)
+ if broker {exerciseBrokerDesktop(t,probe)} else {exerciseDesktop(t,false,probe)}
+}
+
+func makeMTLSProbe(t *testing.T) func(*testing.T,uintptr,uint32) {
  dir:=t.TempDir()
  path:=func(name string)string{return filepath.Join(dir,name)}
  openssl:=func(args ...string){
@@ -94,5 +99,5 @@ func verifyMTLSPilot(t *testing.T, broker bool) {
    t.Log(method,"verified TLS 1.3 correlated result")
   }
  }
- if broker {exerciseBrokerDesktop(t,probe)} else {exerciseDesktop(t,false,probe)}
+ return probe
 }
