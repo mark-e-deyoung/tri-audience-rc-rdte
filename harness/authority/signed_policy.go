@@ -5,6 +5,7 @@ import (
     "crypto/rand"
     "encoding/binary"
     "time"
+    "sync"
 )
 
 // This is an unattended, single-workload policy. Only the trusted host
@@ -96,6 +97,7 @@ func (a *Authority) admitSigned(i intent, ownerProof, callerProof []byte, prepar
 // Its trusted initializer supplies the OS witness and a local preparation
 // function. Neither the signer nor the transport can substitute a command.
 type Gate struct {
+    sampleMu sync.Mutex
     issuer *Authority
     observe func() (desktop,error)
     prepare func() (controlledWorker,[32]byte,error)
@@ -116,6 +118,8 @@ func newGate(policy workloadPolicy, observe func()(desktop,error), prepare func(
 }
 
 func (g *Gate) refresh() error {
+    g.sampleMu.Lock()
+    defer g.sampleMu.Unlock()
     d,err:=g.observe()
     if err!=nil {g.issuer.observeOS(desktop{});return ErrDenied}
     g.issuer.observeOS(d)

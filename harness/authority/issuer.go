@@ -27,6 +27,7 @@ const (
 )
 
 type desktop struct {
+	inputTick uint32
 	session      uint32
 	logon        string
 	inputDefault bool

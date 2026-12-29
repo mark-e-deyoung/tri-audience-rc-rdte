@@ -34,8 +34,8 @@ jobs:
           $list = go test -tags qualification -list '^Test' .
           if ($LASTEXITCODE) {throw 'Test enumeration failed'}
           $expected = @($list -cmatch '^Test[A-Z0-9_]\w*$')
-          if ($expected.Count -lt 36) {throw 'Missing test cases'}
-          foreach ($required in @('TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
+          if ($expected.Count -lt 39) {throw 'Missing test cases'}
+          foreach ($required in @('TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
             if ($expected -cnotcontains $required) { throw "Missing $required" }
           }
           foreach ($case in $expected) {
