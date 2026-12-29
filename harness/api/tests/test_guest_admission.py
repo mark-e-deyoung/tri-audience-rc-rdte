@@ -79,6 +79,13 @@ async def main():
         await request(403, {**proof, **change}, "/dispatch")
     await request(403, dict(action="run-enrolled", owner=proof["caller"], caller=proof["owner"]), "/dispatch")
     assert fixture("fixture-check") == "clean"
+    if sys.argv[1:] == ["--lost-reply"]:
+        # Go cuts the return pipe only after the actual worker starts.
+        await request(503, proof, "/dispatch")
+        await request(503, proof, "/dispatch")
+        await request(503)
+        print(json.dumps({"mode": "fixture-restart"}), flush=True)
+        return
     await request(202, proof, "/dispatch")
     await request(403, proof, "/dispatch")
     assert fixture("fixture-restart") == "reopened"

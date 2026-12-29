@@ -27,7 +27,13 @@ import (
 // Signing, observation and stop are never routes of the ASGI application.
 func TestGuestAdmissionBridge(t *testing.T) { exerciseGuestAdmission(t,nil) }
 
+func TestGuestLostReply(t *testing.T) { runGuestCase(t,nil,true) }
+
 func exerciseGuestAdmission(t *testing.T, probe func(*testing.T,uintptr,uint32)) {
+    runGuestCase(t,probe,false)
+}
+
+func runGuestCase(t *testing.T, probe func(*testing.T,uintptr,uint32), lose bool) {
     f:=brokerCase(t,Automation)
     dir:=t.TempDir()
     t.Setenv("RUNNER_TEMP",dir)
@@ -51,6 +57,7 @@ func exerciseGuestAdmission(t *testing.T, probe func(*testing.T,uintptr,uint32))
     ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second)
     defer cancel()
     cmd:=exec.CommandContext(ctx,"python","-I","-B","../api/tests/test_guest_admission.py")
+    if lose {cmd.Args=append(cmd.Args,"--lost-reply")}
     cmd.Stderr=os.Stderr
     in,e:=cmd.StdinPipe()
     if e!=nil {t.Fatal(e)}
@@ -85,6 +92,8 @@ func exerciseGuestAdmission(t *testing.T, probe func(*testing.T,uintptr,uint32))
             if ae!=nil || ce!=nil {t.Fatal("invalid proof encoding")}
             e=b.Dispatch("run-enrolled",f.scope,a,c)
             switch {
+            case e==nil && lose:
+                if err:=in.Close();err!=nil {t.Fatal("could not cut reply pipe")}
             case e==nil:send("started")
             case errors.Is(e,ErrDenied):send("denied")
             default:send("unknown")
@@ -122,7 +131,10 @@ func exerciseGuestAdmission(t *testing.T, probe func(*testing.T,uintptr,uint32))
             if s=b.Status();!s.Stopped || !s.State.MonitorEnded || s.State.WorkerAttached || s.State.DrainUnknown {t.Fatal("unclean drain")}
             if state,e:=syscall.WaitForSingleObject(h,0);state!=0 || e!=nil {t.Fatal("target survived stop")}
             b=f.open(t,digest,prepare)
-            send("reopened")
+            if lose {
+                a,c:=f.sign(t,b)
+                if !errors.Is(b.Dispatch("run-enrolled",f.scope,a,c),ErrDenied) {t.Fatal("ambiguous replay disposition")}
+            } else {send("reopened")}
         default:t.Fatal("unexpected fixture request")
         }
     }
@@ -130,8 +142,11 @@ func exerciseGuestAdmission(t *testing.T, probe func(*testing.T,uintptr,uint32))
     err=cmd.Wait()
     waited=true
     if scan.Err()!=nil || err!=nil {t.Fatal("driver failed")}
-    if strings.Join(sequence,",")!="challenge,fixture-proof,dispatch,fixture-check,dispatch,dispatch,fixture-restart,challenge,fixture-proof,dispatch" {t.Fatal("unexpected broker traffic")}
+    expected:="challenge,fixture-proof,dispatch,fixture-check,dispatch,dispatch,fixture-restart,challenge,fixture-proof,dispatch"
+    if lose {expected="challenge,fixture-proof,dispatch,fixture-check,dispatch,fixture-restart"}
+    if strings.Join(sequence,",")!=expected {t.Fatal("unexpected broker traffic")}
     time.Sleep(500*time.Millisecond)
     if calls.Load()!=1 || b.Status().Starts!=0 || marker(t,output)!=before {t.Fatal("repeated or late effect")}
+    if lose {t.Log("reply pipe closed after start, unknown latched, no retry, effect reconciled and replay denied")}
     t.Log("ASGI proof verified, one saved effect, clean stop, replay refused across reopen")
 }
