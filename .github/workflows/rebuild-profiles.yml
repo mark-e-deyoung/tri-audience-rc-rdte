@@ -1,7 +1,7 @@
-name: Rebuild and verify signed profiles
+name: Rebuild and verify broker profiles
 on:
   push:
-    branches: ['qualification/authority-custody-20261229']
+    branches: ['qualification/broker-rebuild-20261229']
 permissions:
   contents: read
 concurrency:
@@ -109,29 +109,29 @@ jobs:
           Copy-Item ../jobguard/worker_windows.go internal/jobguard/
           Copy-Item ../roundtrip.ps1 internal/
           @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
-      - name: TestSignedLocalPilot
+      - name: TestBrokerLocalPilot
         if: ${{ !cancelled() && env.EXPECTED != '' }}
         working-directory: suite/harness/authority
         run: |
           if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -cne $env:EXPECTED) { throw 'daemon mismatch' }
           $env:GOPROXY = 'off'
           $env:GOTOOLCHAIN = 'local'
-          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^TestSignedLocalPilot$' . | Tee-Object -Variable lines
-          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestSignedLocalPilot ').Count -ne 2) {throw 'Profile unproven'}
-          "PASS TestSignedLocalPilot twice $env:EXPECTED" >> $env:GITHUB_STEP_SUMMARY
-          "TestSignedLocalPilot=passed" >> $env:GITHUB_ENV
-      - name: TestSignedMTLSPilot
+          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^TestBrokerLocalPilot$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestBrokerLocalPilot ').Count -ne 2) {throw 'Profile unproven'}
+          "PASS TestBrokerLocalPilot twice $env:EXPECTED" >> $env:GITHUB_STEP_SUMMARY
+          "TestBrokerLocalPilot=passed" >> $env:GITHUB_ENV
+      - name: TestBrokerMTLSPilot
         if: ${{ !cancelled() && env.EXPECTED != '' }}
         working-directory: suite/harness/authority
         run: |
           if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -cne $env:EXPECTED) { throw 'daemon mismatch' }
           $env:GOPROXY = 'off'
           $env:GOTOOLCHAIN = 'local'
-          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^TestSignedMTLSPilot$' . | Tee-Object -Variable lines
-          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestSignedMTLSPilot ').Count -ne 2) {throw 'Profile unproven'}
-          "PASS TestSignedMTLSPilot twice $env:EXPECTED" >> $env:GITHUB_STEP_SUMMARY
-          "TestSignedMTLSPilot=passed" >> $env:GITHUB_ENV
+          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^TestBrokerMTLSPilot$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: TestBrokerMTLSPilot ').Count -ne 2) {throw 'Profile unproven'}
+          "PASS TestBrokerMTLSPilot twice $env:EXPECTED" >> $env:GITHUB_STEP_SUMMARY
+          "TestBrokerMTLSPilot=passed" >> $env:GITHUB_ENV
       - name: Require both profiles
         if: always()
         run: |
-          if ($env:TestSignedLocalPilot -ne 'passed' -or $env:TestSignedMTLSPilot -ne 'passed') { throw 'Incomplete profiles' }
+          if ($env:TestBrokerLocalPilot -ne 'passed' -or $env:TestBrokerMTLSPilot -ne 'passed') { throw 'Incomplete profiles' }
