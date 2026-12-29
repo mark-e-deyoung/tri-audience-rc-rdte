@@ -1,7 +1,7 @@
 name: Windows guest admission
 on:
   push:
-    branches: ['qualification/guest-admission-20261229']
+    branches: ['qualification/guest-loss-20261229']
 permissions:
   contents: read
   actions: read
@@ -41,8 +41,8 @@ jobs:
           $list = go test -tags qualification,hostedtakeover,guestapi -list '^Test' .
           if ($LASTEXITCODE) {throw 'Test enumeration failed'}
           $expected = @($list -cmatch '^Test[A-Z0-9_]\w*$')
-          if ($expected.Count -lt 54) {throw 'Missing test cases'}
-          foreach ($required in @('TestGuestAdmissionBridge','TestExternalBrokerAcceptance','TestBrokerOwnedTask','TestBrokerStopDuringPreparation','TestBrokerStaleSessionAndExpiry','TestProcessLossReservation','TestReservedPreparationFailure','TestHistoryRecordBoundaries','TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
+          if ($expected.Count -lt 55) {throw 'Missing test cases'}
+          foreach ($required in @('TestGuestLostReply','TestGuestAdmissionBridge','TestExternalBrokerAcceptance','TestBrokerOwnedTask','TestBrokerStopDuringPreparation','TestBrokerStaleSessionAndExpiry','TestProcessLossReservation','TestReservedPreparationFailure','TestHistoryRecordBoundaries','TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
             if ($expected -cnotcontains $required) { throw "Missing $required" }
           }
           foreach ($case in $expected) {
