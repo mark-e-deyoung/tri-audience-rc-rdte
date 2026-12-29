@@ -8,6 +8,9 @@ import (
  "crypto/rand"
  "crypto/sha256"
  "os"
+ "io"
+ "os/exec"
+ "strconv"
  "errors"
  "sync"
  "path/filepath"
@@ -140,4 +143,72 @@ func TestHostedCloseWhileSuspended(t *testing.T) {
   if next.Close()!=nil || !next.Snapshot().MonitorEnded {t.Fatal("monitor survived close")}
  }
  t.Log("suspended close quarantined, drained with no start, 32 fresh monitors rejected previous proof")
+}
+
+// Model two independent stdio owners. Only the exact synthetic supervisor
+// created below can be interrupted. Never terminate by name or by PID.
+func TestHostedOwnerLifetime(t *testing.T) {
+ if dir:=os.Getenv("DISPOSABLE_OWNER_DIR");dir!="" {
+  if os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted" || os.Getenv("DISPOSABLE_CONSOLE")!="enabled" {t.Fatal("hosted only")}
+  exe:=os.Getenv("GUARD_FIXTURE")
+  pin:=pinFixture(t,exe)
+  defer pin.Close()
+  data,e:=os.ReadFile(exe)
+  if e!=nil {t.Fatal(e)}
+  digest:=sha256.Sum256(append([]byte("disposable/1\x00"+exe+"\x00worker\x00"+dir+"\x00"),data...))
+  owner,signer,e:=ed25519.GenerateKey(rand.Reader)
+  if e!=nil {t.Fatal(e)}
+  caller,key,e:=ed25519.GenerateKey(rand.Reader)
+  if e!=nil {t.Fatal(e)}
+  c,e:=NewLocalController(context.Background(),[32]byte(owner),digest,func()(*jobguard.Worker,[32]byte,error){
+   w,err:=jobguard.Prepare(exe,"worker",dir)
+   return w,digest,err
+  })
+  if e!=nil {t.Fatal(e)}
+  defer c.Close()
+  req,e:=c.Request([32]byte(caller),Agent,time.Minute)
+  if e!=nil {t.Fatal(e)}
+  if e=c.Admit(req,ed25519.Sign(signer,req.OwnerMessage()),ed25519.Sign(key,req.CallerMessage()));e!=nil {t.Fatal(e)}
+  var buf [1]byte
+  if n,err:=os.Stdin.Read(buf[:]);n!=0 || err!=io.EOF {t.Fatal("expected EOF")}
+  if e=c.Close();e!=nil {t.Fatal("failed clean drain")}
+  return
+ }
+ type ownerCase struct {dir string; cmd *exec.Cmd; input io.WriteCloser; leaf syscall.Handle}
+ var owners [2]ownerCase
+ for i:=range owners {
+  o:=&owners[i]
+  o.dir=t.TempDir()
+  o.cmd=exec.Command(os.Args[0],"-test.run=^TestHostedOwnerLifetime$","-test.timeout=15s")
+  o.cmd.Env=append(os.Environ(),"DISPOSABLE_OWNER_DIR="+o.dir)
+  o.cmd.SysProcAttr=&syscall.SysProcAttr{CreationFlags:0x08000000}
+  var e error
+  o.input,e=o.cmd.StdinPipe()
+  if e!=nil {t.Fatal(e)}
+  if e=o.cmd.Start();e!=nil {t.Fatal(e)}
+  defer func(){o.input.Close();if o.cmd.ProcessState==nil {o.cmd.Process.Kill();o.cmd.Wait()}}()
+ }
+ for i:=range owners {
+  o:=&owners[i]
+  if marker(t,filepath.Join(o.dir,"armed"))!="armed" {t.Fatal("child not armed")}
+  pid,e:=strconv.ParseUint(marker(t,filepath.Join(o.dir,"pid")),10,32)
+  if e!=nil || pid==0 {t.Fatal("invalid descendant")}
+  o.leaf,e=syscall.OpenProcess(0x101000,false,uint32(pid))
+  if e!=nil {t.Fatal(e)}
+  defer syscall.CloseHandle(o.leaf)
+  if s,err:=syscall.WaitForSingleObject(o.leaf,0);s!=258 || err!=nil {t.Fatal("not live")}
+ }
+ if owners[0].leaf==owners[1].leaf {t.Fatal("reused handle")}
+ if e:=owners[0].cmd.Process.Kill();e!=nil {t.Fatal(e)}
+ if owners[0].cmd.Wait()==nil {t.Fatal("expected interrupted owner")}
+ if s,e:=syscall.WaitForSingleObject(owners[0].leaf,750);s!=0 || e!=nil {t.Fatal("orphan after owner loss")}
+ if s,e:=syscall.WaitForSingleObject(owners[1].leaf,0);s!=258 || e!=nil {t.Fatal("independent owner interrupted")}
+ if e:=owners[1].input.Close();e!=nil {t.Fatal(e)}
+ if s,e:=syscall.WaitForSingleObject(owners[1].leaf,750);s!=0 || e!=nil {t.Fatal("orphan after EOF")}
+ if e:=owners[1].cmd.Wait();e!=nil {t.Fatal("clean owner failed",e)}
+ time.Sleep(1100*time.Millisecond)
+ for _,o:=range owners {
+  if _,e:=os.Stat(filepath.Join(o.dir,"late"));!os.IsNotExist(e){t.Fatal("late child effect or unknown")}
+ }
+ t.Log("two isolated signed owners, abrupt loss and EOF drained both descendants")
 }
