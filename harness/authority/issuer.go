@@ -57,6 +57,8 @@ type Ticket struct {
 }
 
 type Snapshot struct {
+	Preparing bool
+	MonitorEnded bool
 	WorkerAttached bool
 	DrainUnknown bool
 	Epoch         uint64
@@ -73,6 +75,7 @@ type controlledWorker interface {
 }
 
 type Authority struct {
+	monitorEnded bool
 	preparing bool
 	policy workloadPolicy
 	pending *intent
@@ -125,7 +128,7 @@ func (a *Authority) revokeLocked() {
 func (a *Authority) observeOS(d desktop) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if d.session == 0 || d.session == ^uint32(0) || d.logon == "" || !d.active || !d.inputDefault {
+	if a.monitorEnded || d.session == 0 || d.session == ^uint32(0) || d.logon == "" || !d.active || !d.inputDefault {
 		a.revokeLocked()
 		a.bound = false
 		a.desktop = desktop{}
@@ -261,7 +264,7 @@ func (a *Authority) Snapshot() Snapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.expireLocked()
-	return Snapshot{WorkerAttached: a.worker != nil, DrainUnknown: a.drainUnknown, Epoch: a.epoch, SessionBound: a.bound,
+	return Snapshot{Preparing: a.preparing, MonitorEnded: a.monitorEnded, WorkerAttached: a.worker != nil, DrainUnknown: a.drainUnknown, Epoch: a.epoch, SessionBound: a.bound,
 		LeaseActive: a.lease != nil && !a.stopped, StopRequested: a.stopped}
 }
 

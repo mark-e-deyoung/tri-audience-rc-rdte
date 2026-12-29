@@ -107,9 +107,11 @@ func TestGateStopDuringPreparation(t *testing.T) {
  result:=make(chan error,1)
  go func(){result<-g.Admit(r,o,c)}()
  select {case <-entered:case <-time.After(3*time.Second):t.Fatal("preparation not entered")}
+ if !g.Snapshot().Preparing {close(release);t.Fatal("preparation not observable")}
  g.HumanActivity()
  close(release)
  if !errors.Is(<-result,ErrDenied) || w.starts!=0 || w.stops!=1 {t.Fatal("stale worker survived")}
+ if g.Snapshot().Preparing {t.Fatal("preparation remained active")}
 }
 
 func TestGateRefusalBeforePreparation(t *testing.T) {
@@ -141,4 +143,32 @@ func TestGateMonitorLoss(t *testing.T) {
   if !errors.Is(err,ErrDenied)||g.Snapshot().LeaseActive||w.stops!=1 {t.Fatal("monitor did not revoke")}
  case <-time.After(3*time.Second):t.Fatal("monitor timeout")
  }
+}
+
+func TestGateTerminalMonitor(t *testing.T) {
+ digest:=[32]byte{17}
+ g,r,o,c:=gateCase(t,func()(desktop,error){return testDesktop(),nil},func()(controlledWorker,[32]byte,error){
+  t.Fatal("preparation after monitor exit");return nil,digest,nil
+ },digest)
+ done:=make(chan struct{})
+ close(done)
+ if err:=g.Watch(done);err!=nil {t.Fatal(err)}
+ if s:=g.Snapshot();!s.MonitorEnded || s.SessionBound || !s.StopRequested {t.Fatal("terminal witness missing")}
+ if _,err:=g.Request(r.grant.actor,Automation,time.Minute);err==nil {t.Fatal("unmonitored regrant")}
+ if g.Admit(r,o,c)==nil {t.Fatal("old grant survived")}
+}
+
+func TestGateMismatchConsumesGrant(t *testing.T) {
+ digest:=[32]byte{21}
+ calls:=0
+ w:=new(admissionProbe)
+ g,r,o,c:=gateCase(t,func()(desktop,error){return testDesktop(),nil},func()(controlledWorker,[32]byte,error){
+  calls++
+  if calls==1{return w,[32]byte{22},nil}
+  return new(admissionProbe),digest,nil
+ },digest)
+ defer g.StopNow()
+ if !errors.Is(g.Admit(r,o,c),ErrDenied) || w.stops!=1 || w.starts!=0 {t.Fatal("mismatch not drained")}
+ if !errors.Is(g.Admit(r,o,c),ErrDenied) || calls!=1 {t.Fatal("reused rejected grant")}
+ if _,err:=g.Request(r.grant.actor,Automation,time.Minute);err!=nil {t.Fatal("fresh challenge blocked")}
 }

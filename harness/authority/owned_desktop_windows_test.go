@@ -113,6 +113,43 @@ func localDesktop(t *testing.T, session uint32) desktop {
  return desktop{session:session,logon:fmt.Sprint(auth),active:true,inputDefault:true}
 }
 
+// Pin both files throughout this disposable exercise. This proves sharing
+// constraints on the opened files, not custody of the enclosing directories.
+func pinFixture(t *testing.T, name string) *os.File {
+ t.Helper()
+ ptr,err:=syscall.UTF16PtrFromString(name)
+ if err!=nil {t.Fatal(err)}
+ h,err:=syscall.CreateFile(ptr,syscall.GENERIC_READ,syscall.FILE_SHARE_READ,nil,syscall.OPEN_EXISTING,syscall.FILE_ATTRIBUTE_NORMAL,0)
+ if err!=nil {t.Fatal("file pin",err)}
+ return os.NewFile(uintptr(h),name)
+}
+
+func measureFixture(t *testing.T, exe,script *os.File,args []string) [32]byte {
+ t.Helper()
+ hash:=sha256.New()
+ header,err:=json.Marshal([]any{"desktop-test/1",exe.Name(),script.Name(),args})
+ if err!=nil {t.Fatal(err)}
+ hash.Write(header)
+ for _,file:=range []*os.File{exe,script}{
+  if _,err:=file.Seek(0,0);err!=nil {t.Fatal(err)}
+  sum:=sha256.New()
+  if n,err:=io.Copy(sum,file);err!=nil || n==0 {t.Fatal("cannot measure file")}
+  hash.Write(sum.Sum(nil))
+ }
+ return [32]byte(hash.Sum(nil))
+}
+
+func TestFixturePinLifetime(t *testing.T){
+ name:=filepath.Join(t.TempDir(),"input")
+ if err:=os.WriteFile(name,[]byte("fixture"),0600);err!=nil {t.Fatal(err)}
+ pin:=pinFixture(t,name)
+ defer pin.Close()
+ if w,err:=os.OpenFile(name,os.O_WRONLY,0);err==nil {w.Close();t.Fatal("write allowed during custody")}
+ if err:=os.Rename(name,name+".moved");err==nil {t.Fatal("rename allowed during custody")}
+ if err:=pin.Close();err!=nil {t.Fatal(err)}
+ if err:=os.WriteFile(name,[]byte("released"),0600);err!=nil {t.Fatal("pin leaked")}
+}
+
 func TestOwnedDesktopPreemption(t *testing.T) { exerciseDesktop(t,false) }
 
 func exerciseDesktop(t *testing.T, observer bool, probes ...func(*testing.T,uintptr,uint32)) {
@@ -129,21 +166,23 @@ func exerciseDesktop(t *testing.T, observer bool, probes ...func(*testing.T,uint
  d:=localDesktop(t,session)
  script,e:=filepath.Abs("internal/roundtrip.ps1")
  if e!=nil {t.Fatal(e)}
- data,e:=os.ReadFile(script)
- if e!=nil {t.Fatal(e)}
- digest:=sha256.Sum256(data)
  receipt:=filepath.Join(dir,"receipt")
  exe:=filepath.Join(os.Getenv("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe")
+ exePin:=pinFixture(t,exe)
+ defer exePin.Close()
+ scriptPin:=pinFixture(t,script)
+ defer scriptPin.Close()
+ args:=[]string{"-STA","-NoProfile","-File",script,"-Receipt",receipt,"-HoldOpen"}
+ digest:=measureFixture(t,exePin,scriptPin,args)
  a,r,ownerProof,callerProof:=gateCase(t,func()(desktop,error){
   current:=localDesktop(t,session)
   if current!=d {return desktop{},ErrDenied}
   return current,nil
  },func()(controlledWorker,[32]byte,error){
-  content,err:=os.ReadFile(script)
+  measured:=measureFixture(t,exePin,scriptPin,args)
+  w,err:=jobguard.Prepare(exe,args...)
   if err!=nil {return nil,[32]byte{},err}
-  w,err:=jobguard.Prepare(exe,"-STA","-NoProfile","-File",script,"-Receipt",receipt,"-HoldOpen")
-  if err!=nil {return nil,[32]byte{},err}
-  return w,sha256.Sum256(content),nil
+  return w,measured,nil
  },digest)
  if e=a.Admit(r,ownerProof,callerProof);e!=nil {t.Fatal(e)}
  defer a.StopNow()
