@@ -1,0 +1,89 @@
+name: Windows broker acceptance
+on:
+  push:
+    branches: ['qualification/enrolled-broker-20261229']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  authority:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    env:
+      DISPOSABLE_CONSOLE: enabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the authorization core and issuer-driven cancellation
+        working-directory: harness/authority
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GOPROXY = 'off'
+          $env:GOTOOLCHAIN = 'local'
+          $env:GUARD_FIXTURE = "$env:RUNNER_TEMP\FormWorker.exe"
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /target:winexe "/out:$env:GUARD_FIXTURE" "$PWD\..\LifecycleProbe.cs"
+          if ($LASTEXITCODE) {throw 'Fixture compilation failed'}
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+          go vet -tags qualification,hostedtakeover .
+          if ($LASTEXITCODE) {throw 'vet failed'}
+          go test -tags qualification,hostedtakeover -race -v -count=2 -timeout=120s . | Tee-Object -Variable lines
+          if ($LASTEXITCODE) {throw 'Authority checks failed'}
+          $list = go test -tags qualification,hostedtakeover -list '^Test' .
+          if ($LASTEXITCODE) {throw 'Test enumeration failed'}
+          $expected = @($list -cmatch '^Test[A-Z0-9_]\w*$')
+          if ($expected.Count -lt 53) {throw 'Missing test cases'}
+          foreach ($required in @('TestExternalBrokerAcceptance','TestBrokerOwnedTask','TestBrokerStopDuringPreparation','TestBrokerStaleSessionAndExpiry','TestProcessLossReservation','TestReservedPreparationFailure','TestHistoryRecordBoundaries','TestWindowsFenceExclusiveLifetime','TestWindowsFenceRejectsAliasedFile','TestReservedControllerRestart','TestReservedControllerRejectsCorruptHistory','TestHostedOwnerLifetime','TestHostedCloseWhileSuspended','TestHostedSessionHandoff','TestLocalControllerCustody','TestControllerActivityVeto','TestControllerActivityDuringPreparation','TestFixturePinLifetime','TestGateMismatchConsumesGrant','TestGateTerminalMonitor','TestOwnedDesktopPreemption','TestGateStopDuringPreparation')) {
+            if ($expected -cnotcontains $required) { throw "Missing $required" }
+          }
+          foreach ($case in $expected) {
+            if (@($lines -cmatch "^--- PASS: $case ").Count -ne 2) {throw "Missing or skipped $case"}
+          }
+          foreach ($case in @('before','after')) {
+            if (@($lines -cmatch "^\s*--- PASS: TestProcessLossReservation/$case ").Count -ne 2) {throw "Missing interruption $case"}
+          }
+          "Verified $($expected.Count) authorization tests twice with race detection" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+  broker_observation:
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [TestBrokerLocalPilot, TestBrokerMTLSPilot]
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: SemperSupra/WinInspect
+          run-id: 52506346809
+          name: public-smoke-pe
+          path: stage
+      - name: Require pinned executable and two complete signed round trips
+        shell: powershell
+        working-directory: harness/authority
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $daemon = @(Get-ChildItem ../../stage -File -Recurse -Filter wininspectd.exe)
+          if ($daemon.Count -ne 1) {throw 'Expected one daemon'}
+          $env:OBSERVER_FIXTURE = $daemon[0].FullName
+          if ((Get-FileHash $env:OBSERVER_FIXTURE).Hash -ne '0d60cefc6c3f05a094c9a36ea92509ed15f980a30f4f911ba4bd3c3df420e0eb') {throw 'Unexpected daemon'}
+          $env:GOPROXY = 'off'
+          New-Item -ItemType Directory -Path internal/jobguard | Out-Null
+          Copy-Item ../jobguard/worker_windows.go internal/jobguard/
+          Copy-Item ../roundtrip.ps1 internal/
+          @('module winbot/nativeissuer','','go 1.22') | Set-Content -Encoding ascii go.mod
+          go test -tags qualification,mtls -race -v -count=2 -timeout=120s -run '^${{ matrix.test }}$' . | Tee-Object -Variable lines
+          if ($LASTEXITCODE -or @($lines -match '^--- PASS: ${{ matrix.test }} ').Count -ne 2) {throw 'Profile unproven'}
+          'PASS ${{ matrix.test }} twice with 0d60cefc6c3f05a094c9a36ea92509ed15f980a30f4f911ba4bd3c3df420e0eb' >> $env:GITHUB_STEP_SUMMARY
