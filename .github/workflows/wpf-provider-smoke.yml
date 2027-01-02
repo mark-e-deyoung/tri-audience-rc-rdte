@@ -1,0 +1,33 @@
+name: Synthetic WPF provider check
+on:
+  push:
+    branches: ['rdte/wpf-provider-smoke-0102']
+permissions: {}
+jobs:
+  provider:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check in-memory accessibility patterns under Windows PowerShell
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'STA required' }
+          Add-Type -AssemblyName WindowsBase,PresentationCore,PresentationFramework,UIAutomationTypes,UIAutomationProvider
+          $box = New-Object System.Windows.Controls.CheckBox
+          $field = New-Object System.Windows.Controls.TextBox
+          $bp = New-Object System.Windows.Automation.Peers.CheckBoxAutomationPeer -ArgumentList $box
+          $fp = New-Object System.Windows.Automation.Peers.TextBoxAutomationPeer -ArgumentList $field
+          $b = $bp.GetPattern([System.Windows.Automation.Peers.PatternInterface]::Toggle)
+          $f = $fp.GetPattern([System.Windows.Automation.Peers.PatternInterface]::Value)
+          $toggle = [System.Windows.Automation.Provider.IToggleProvider]
+          $edit = [System.Windows.Automation.Provider.IValueProvider]
+          foreach ($sample in 'elm','oak','fir') {
+            $toggle.GetMethod('Toggle').Invoke($b,$null)
+            if (!$box.IsChecked) { throw 'toggle failed' }
+            $edit.GetMethod('SetValue').Invoke($f,[object[]]@($sample))
+            if ($field.Text -cne $sample -or $edit.GetProperty('Value').GetValue($f,$null) -cne $sample) { throw 'value failed' }
+            $toggle.GetMethod('Toggle').Invoke($b,$null)
+            if ($box.IsChecked) { throw 'restore failed' }
+          }
+          Write-Host 'PASS 3 in-process synthetic provider checks only'
