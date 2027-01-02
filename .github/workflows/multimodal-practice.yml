@@ -1,0 +1,133 @@
+name: Synthetic multimodal practice RDTE
+on:
+  push:
+    branches:
+      - rdte/multimodal-practice-20270102
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-multimodal-practice
+  cancel-in-progress: false
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install ordinary distro audio dependencies on disposable runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils pocketsphinx-en-us
+          dpkg-query -W ffmpeg pulseaudio pulseaudio-utils pocketsphinx-en-us
+      - name: Strict synthetic audio rehearsal
+        run: python3 multimodal-practice/audio/rehearse.py --receipt results/audio.json --require-full
+      - name: Retain synthetic result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-audio
+          path: results/audio.json
+          retention-days: 7
+          if-no-files-found: warn
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 35]
+    env:
+      FIXTURE_API: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Host reducer test and disposable emulator readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${JAVA_HOME_17_X64:-}" ]]; then
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME/bin:$PATH"
+          fi
+          java -version
+          bash multimodal-practice/android/run_host_test.sh
+          for tool in sdkmanager avdmanager emulator adb; do command -v "$tool" || { echo "HOLD: $tool unavailable"; exit 78; }; done
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo "HOLD: runner does not expose usable KVM"; exit 78; fi
+          emulator -accel-check
+      - name: Build and verify first-party practice app on one owned emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${JAVA_HOME_17_X64:-}" ]]; then
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME/bin:$PATH"
+          fi
+          if ! gradle --version 2>/dev/null | grep -Eq '^Gradle 8\.9([[:space:]]|$)'; then
+            cd "$RUNNER_TEMP"
+            curl --fail --location --silent --show-error --retry 2 --max-time 180 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o gradle-8.9-bin.zip
+            curl --fail --location --silent --show-error --retry 2 --max-time 30 https://services.gradle.org/distributions/gradle-8.9-bin.zip.sha256 -o gradle-8.9-bin.zip.sha256
+            expected="$(tr -d '[:space:]' < gradle-8.9-bin.zip.sha256)"
+            [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]
+            printf '%s  %s\n' "$expected" gradle-8.9-bin.zip | sha256sum --check
+            unzip -q gradle-8.9-bin.zip
+            export PATH="$RUNNER_TEMP/gradle-8.9/bin:$PATH"
+          fi
+          cd "$GITHUB_WORKSPACE"
+          gradle --version
+          image="system-images;android-${FIXTURE_API};google_apis;x86_64"
+          sdkmanager "platforms;android-35" "$image" </dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/practice-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          [[ "$(adb devices | awk 'NR>1 && NF>=2 {n++} END {print n+0}')" = 0 ]] || { echo "HOLD: preexisting connected target"; exit 78; }
+          name="practice-api-${FIXTURE_API}"
+          printf 'no\n' | avdmanager create avd -n "$name" -k "$image"
+          emulator -avd "$name" -port 5554 -no-window -no-snapshot -wipe-data -no-boot-anim -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/practice-emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          for n in {1..120}; do
+            kill -0 "$emu_pid" 2>/dev/null || { echo "HOLD: emulator stopped"; tail -40 "$RUNNER_TEMP/practice-emulator.log"; exit 78; }
+            if [[ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          [[ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] || { echo "HOLD: boot not observed"; exit 78; }
+          [[ "$(adb devices | awk 'NR>1 && NF>=2 {n++} END {print n+0}')" = 1 ]] || { echo "HOLD: target isolation not proved"; exit 78; }
+          export AT02_ISOLATED_EMULATOR=1
+          bash multimodal-practice/android/run_native_test.sh
+          echo "Native fixture touch test attempted; inspect instrumentation results. No real audio or external apps tested."
+      - name: Retain owned app instrumentation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-fixture-api-${{ matrix.api }}
+          path: multimodal-practice/android/app/build/outputs/androidTest-results/connected
+          retention-days: 7
+          if-no-files-found: warn
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Static project and native simulator rehearsal
+        shell: bash
+        run: |
+          python3 multimodal-practice/ios/validate_static.py
+          bash multimodal-practice/ios/run_simulator.sh
+      - name: Retain synthetic Xcode test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-fixture
+          path: |
+            multimodal-practice/ios/results/run.*/venue.txt
+            multimodal-practice/ios/results/run.*/xcodebuild.log
+            multimodal-practice/ios/results/run.*/PracticeApp.xcresult
+          retention-days: 7
+          if-no-files-found: warn
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Native owned desktop control rehearsal
+        shell: powershell
+        run: ./multimodal-practice/windows-fixture.ps1

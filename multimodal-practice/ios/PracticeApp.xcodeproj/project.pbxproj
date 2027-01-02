@@ -1,0 +1,177 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+
+/* Begin PBXBuildFile section */
+        A00000000000000000000001 = {isa = PBXBuildFile; fileRef = A00000000000000000000003; };
+        A00000000000000000000002 = {isa = PBXBuildFile; fileRef = A00000000000000000000004; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+        A00000000000000000000005 = {
+            isa = PBXContainerItemProxy;
+            containerPortal = A00000000000000000000012;
+            proxyType = 1;
+            remoteGlobalIDString = A00000000000000000000010;
+            remoteInfo = PracticeApp;
+        };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+        A00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeApp.swift; sourceTree = "<group>"; };
+        A00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeAppUITests.swift; sourceTree = "<group>"; };
+        A00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PracticeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        A00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PracticeAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+        A00000000000000000000008 = {
+            isa = PBXGroup;
+            children = (A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B);
+            sourceTree = "<group>";
+        };
+        A00000000000000000000009 = {
+            isa = PBXGroup;
+            children = (A00000000000000000000003);
+            path = PracticeApp;
+            sourceTree = "<group>";
+        };
+        A0000000000000000000000A = {
+            isa = PBXGroup;
+            children = (A00000000000000000000004);
+            path = PracticeAppUITests;
+            sourceTree = "<group>";
+        };
+        A0000000000000000000000B = {
+            isa = PBXGroup;
+            children = (A00000000000000000000006, A00000000000000000000007);
+            name = Products;
+            sourceTree = "<group>";
+        };
+/* End PBXGroup section */
+
+/* Begin PBXSourcesBuildPhase section */
+        A0000000000000000000000C = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000001);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A0000000000000000000000D = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000002);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+        A0000000000000000000000E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        A0000000000000000000000F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXNativeTarget section */
+        A00000000000000000000010 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A00000000000000000000014;
+            buildPhases = (A0000000000000000000000C, A0000000000000000000000E);
+            buildRules = ();
+            dependencies = ();
+            name = PracticeApp;
+            productName = PracticeApp;
+            productReference = A00000000000000000000006;
+            productType = "com.apple.product-type.application";
+        };
+        A00000000000000000000011 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A00000000000000000000015;
+            buildPhases = (A0000000000000000000000D, A0000000000000000000000F);
+            buildRules = ();
+            dependencies = (A00000000000000000000013);
+            name = PracticeAppUITests;
+            productName = PracticeAppUITests;
+            productReference = A00000000000000000000007;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+        A00000000000000000000012 = {
+            isa = PBXProject;
+            attributes = {
+                LastUpgradeCheck = 1600;
+                TargetAttributes = {
+                    A00000000000000000000010 = {CreatedOnToolsVersion = 16.0; };
+                    A00000000000000000000011 = {CreatedOnToolsVersion = 16.0; TestTargetID = A00000000000000000000010; };
+                };
+            };
+            buildConfigurationList = A00000000000000000000016;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base);
+            mainGroup = A00000000000000000000008;
+            productRefGroup = A0000000000000000000000B;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A00000000000000000000010, A00000000000000000000011);
+        };
+/* End PBXProject section */
+
+/* Begin PBXTargetDependency section */
+        A00000000000000000000013 = {
+            isa = PBXTargetDependency;
+            target = A00000000000000000000010;
+            targetProxy = A00000000000000000000005;
+        };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+        A00000000000000000000017 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = "Accessible Practice";
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+                PRODUCT_BUNDLE_IDENTIFIER = org.example.practicefixture;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SDKROOT = iphoneos;
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Debug;
+        };
+        A00000000000000000000018 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                GENERATE_INFOPLIST_FILE = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+                PRODUCT_BUNDLE_IDENTIFIER = org.example.practicefixture.uitests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SDKROOT = iphoneos;
+                SWIFT_VERSION = 5.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+                TEST_TARGET_NAME = PracticeApp;
+            };
+            name = Debug;
+        };
+        A00000000000000000000019 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; };
+            name = Debug;
+        };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+        A00000000000000000000014 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000017); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+        A00000000000000000000015 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000018); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+        A00000000000000000000016 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000019); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+/* End XCConfigurationList section */
+    };
+    rootObject = A00000000000000000000012;
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="status"/>
+    <item type="id" name="open_practice"/>
+    <item type="id" name="describe"/>
+    <item type="id" name="magnify"/>
+    <item type="id" name="next"/>
+    <item type="id" name="back"/>
+    <item type="id" name="draft"/>
+    <item type="id" name="pause"/>
+    <item type="id" name="resume"/>
+    <item type="id" name="stop"/>
+    <item type="id" name="transcript"/>
+    <item type="id" name="apply_transcript"/>
+</resources>

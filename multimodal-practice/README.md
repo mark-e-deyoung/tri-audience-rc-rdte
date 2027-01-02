@@ -1,0 +1,5 @@
+# Synthetic multimodal practice RDTE
+
+Independent public-only, inert fixtures: generated speech and local virtual audio/ASR; owned Android and iOS practice app touch and fabricated transcript equivalence; owned Windows form. Run on standard hosted Linux/macOS/Windows only. No user data, third-party application interactions, credentials, actual device access or remote access services. Emulator acceleration and runtime prerequisites may produce HOLD; no physical device capability claims, speech recognition claims from touch tests, or real-world usability claims from simulation.
+
+Read per-job logs and generated receipts. Audio strict qualification requires actual TTS, virtual stream and both real local ASR readbacks. Mobile touch and Windows form cases use fabricated transcript labels, not acoustic STT. Android fixture has no permissions; simulator audio remains a separate lane. No paid runners.
