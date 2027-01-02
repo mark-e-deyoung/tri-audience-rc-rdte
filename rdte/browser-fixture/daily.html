@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Prepare a reminder</title>
+<style>
+*{box-sizing:border-box}body{font:1.15rem/1.5 system-ui;color:#17283b;background:#fff;margin:auto;padding:1rem;max-width:40rem;overflow-wrap:anywhere}
+button,input{font:inherit;max-width:100%;min-height:48px;padding:.6rem;border:2px solid #18506d;border-radius:.4rem;background:white;color:inherit;margin:.25rem 0}
+input{display:block;width:100%}button:focus-visible,input:focus-visible{outline:4px solid #a03700;outline-offset:3px}
+#prepare{background:#104c60;color:white}h1{font-size:1.6rem}button:disabled{background:#eee;color:#555}#status{font-weight:bold}
+</style></head>
+<body><main>
+<h1>Prepare a reminder</h1>
+<p>Practice calendar. Your draft stays on this page. Nothing will be scheduled or sent.</p>
+<h2>Next appointment</h2>
+<p id="event">Library visit, Tuesday at 10 AM</p>
+<button id="prepare">Use appointment details</button>
+<label for="draft">Reminder draft</label>
+<input id="draft" autocomplete="off" aria-describedby="hint">
+<p id="hint">You can edit your draft. Pause or stop assistance at any time. Escape stops assistance.</p>
+<button id="pause">Pause assistance</button>
+<button id="stop">Stop assistance</button>
+<p id="status" role="status" aria-atomic="true">Ready. You control the draft.</p>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const draft=byId('draft'),prepare=byId('prepare'),pause=byId('pause'),stopButton=byId('stop'),notice=byId('status');
+let state='ready',used=false;
+function sync(){
+ prepare.disabled=state!=='ready'||used||draft.value.length>0;
+ pause.disabled=state==='stopped';
+ pause.textContent=state==='paused'?'Resume assistance':'Pause assistance';
+}
+draft.oninput=()=>{sync();notice.textContent=state==='stopped'?'Assistance stopped. You are editing.':state==='paused'?'Assistance paused. You are editing.':'Editing your draft. Nothing scheduled.'};
+prepare.onclick=()=>{
+ if(state!=='ready'||used||draft.value.length)return;
+ draft.value=byId('event').textContent;used=true;sync();draft.focus();
+ notice.textContent='Draft ready for review. Nothing scheduled.';
+};
+pause.onclick=()=>{
+ if(state==='stopped')return;
+ state=state==='ready'?'paused':'ready';sync();
+ notice.textContent=state==='paused'?'Assistance paused. Your draft is unchanged.':'Assistance resumed. Your draft is unchanged.';
+};
+function stopAssistance(){
+ state='stopped';sync();notice.textContent='Assistance stopped. Your draft remains editable.';stopButton.focus();
+}
+stopButton.onclick=stopAssistance;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')stopAssistance()});
+</script></body></html>

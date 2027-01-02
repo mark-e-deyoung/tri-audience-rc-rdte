@@ -51,3 +51,4 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/browser-env/bin/python" rdte/browser-fixture/check.py
+          "$RUNNER_TEMP/browser-env/bin/python" rdte/browser-fixture/daily_check.py
