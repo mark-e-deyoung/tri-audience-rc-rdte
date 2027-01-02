@@ -27,10 +27,10 @@ $next = New-FixtureButton 'Next item' 0
 $pause = New-FixtureButton 'Pause' 1
 $resume = New-FixtureButton 'Resume' 2
 $stop = New-FixtureButton 'Stop' 3
-$next.Add_Click({ if ($state.mode -eq 'ready') { $state.count++ } })
-$pause.Add_Click({ if ($state.mode -ne 'stopped') { $state.mode = 'paused' } })
-$resume.Add_Click({ if ($state.mode -eq 'paused') { $state.mode = 'ready' } })
-$stop.Add_Click({ $state.mode = 'stopped' })
+$next.Add_Click({ if ($state['mode'] -eq 'ready') { $state['count']++ } })
+$pause.Add_Click({ if ($state['mode'] -ne 'stopped') { $state['mode'] = 'paused' } })
+$resume.Add_Click({ if ($state['mode'] -eq 'paused') { $state['mode'] = 'ready' } })
+$stop.Add_Click({ $state['mode'] = 'stopped' })
 function Assert-Fixture([bool] $Pass, [string] $Label) { if (-not $Pass) { throw "FAIL: $Label" }; Write-Output "PASS: $Label" }
 try {
   if (-not [Environment]::UserInteractive) { throw 'HOLD: runner is not an interactive Windows session' }
@@ -38,17 +38,17 @@ try {
   [System.Windows.Forms.Application]::DoEvents()
   Assert-Fixture ($next.AccessibleName -eq $next.Text -and $stop.AccessibleName -eq 'Stop' -and $next.TabStop -and $stop.TabStop) 'named keyboard-reachable controls'
   $next.PerformClick()
-  Assert-Fixture ($state.count -eq 1) 'owned button event'
+  Assert-Fixture ($state['count'] -eq 1) 'owned button event'
   # Exact fabricated transcript label mapped to the same owned control event.
   $fabricatedTranscript = 'next item'
   if ($fabricatedTranscript -eq 'next item') { $next.PerformClick() }
-  Assert-Fixture ($state.count -eq 2) 'fabricated transcript uses same action'
+  Assert-Fixture ($state['count'] -eq 2) 'fabricated transcript uses same action'
   $pause.PerformClick(); $next.PerformClick()
-  Assert-Fixture ($state.mode -eq 'paused' -and $state.count -eq 2) 'pause holds effect'
+  Assert-Fixture ($state['mode'] -eq 'paused' -and $state['count'] -eq 2) 'pause holds effect'
   $resume.PerformClick(); $next.PerformClick()
-  Assert-Fixture ($state.mode -eq 'ready' -and $state.count -eq 3) 'explicit resume'
+  Assert-Fixture ($state['mode'] -eq 'ready' -and $state['count'] -eq 3) 'explicit resume'
   $stop.PerformClick(); $resume.PerformClick(); $next.PerformClick()
-  Assert-Fixture ($state.mode -eq 'stopped' -and $state.count -eq 3) 'stop latches'
+  Assert-Fixture ($state['mode'] -eq 'stopped' -and $state['count'] -eq 3) 'stop latches'
   @{scope='owned Windows form only'; interface='accessible names, owned controls and fabricated transcript'; native_remote_session=$false; speech_recognition=$false; state=$state; result='PASS'} | ConvertTo-Json -Depth 4
 }
 finally { $form.Close(); $form.Dispose() }
