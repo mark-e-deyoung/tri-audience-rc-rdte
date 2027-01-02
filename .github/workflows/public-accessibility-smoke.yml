@@ -1,0 +1,53 @@
+name: Public accessibility substrate smoke
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - rdte/accessibility-substrate-smoke
+    paths:
+      - 'rdte/browser-fixture/**'
+      - '.github/workflows/public-accessibility-smoke.yml'
+permissions:
+  contents: read
+concurrency:
+  group: public-accessibility-substrate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native-toolchain:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native compiler canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rustc --version --verbose
+          rustc --test rdte/browser-fixture/native_smoke.rs -o "$RUNNER_TEMP/native-smoke"
+          "$RUNNER_TEMP/native-smoke"
+  browser-fixture:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare disposable browser environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/browser-env"
+          "$RUNNER_TEMP/browser-env/bin/python" -m pip install --disable-pip-version-check playwright==1.62.0
+          "$RUNNER_TEMP/browser-env/bin/python" -m playwright install --with-deps chromium
+      - name: Actual synthetic browser replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/browser-env/bin/python" rdte/browser-fixture/check.py
